@@ -87,7 +87,7 @@
   <script src="https://unpkg.com/lucide@latest"></script>
 
   <!-- Custom Stylesheet with Cache Buster -->
-  <link rel="stylesheet" href="/css/style.css?v=20261119_width90_v1" />
+  <link rel="stylesheet" href="/css/style.css?v=20261129_fast_v1" />
 </head>
 <body class="min-h-screen bg-[#f8fafc] dark:bg-[#0b132b] text-slate-800 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
 
@@ -1019,7 +1019,7 @@
                 <span id="header-user-name" class="font-bold text-xs text-slate-900 dark:text-white block leading-tight truncate max-w-[100px]">مستخدم</span>
                 <span id="header-user-role" class="text-[10px] text-slate-500 font-medium">موظف</span>
               </div>
-              <button onclick="event.stopPropagation(); App.logout()" class="p-1.5 sm:p-2 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors" title="تسجيل الخروج">
+              <button onclick="event.stopPropagation(); App.confirmLogout()" class="p-1.5 sm:p-2 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors" title="تسجيل الخروج">
                 <i data-lucide="log-out" class="w-4 h-4"></i>
               </button>
             </div>
@@ -1104,7 +1104,7 @@
         </button>
 
         <!-- Logout Button -->
-        <button onclick="App.closeMobileMenu(); App.logout();"
+        <button onclick="App.closeMobileMenu(); App.confirmLogout();"
           class="w-full py-2.5 px-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/40 text-rose-600 dark:text-rose-400 font-bold text-xs flex items-center justify-center gap-2 transition-all border border-rose-200/50 dark:border-rose-900/40">
           <i data-lucide="log-out" class="w-4 h-4"></i>
           <span>تسجيل الخروج</span>
@@ -1904,7 +1904,7 @@
             <i data-lucide="headphones" class="w-4 h-4 text-blue-500"></i>
             <span>الدعم الفني</span>
           </button>
-          <button type="button" onclick="App.logout()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold flex items-center gap-1.5 shadow-sm">
+          <button type="button" onclick="App.confirmLogout()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold flex items-center gap-1.5 shadow-sm">
             <i data-lucide="log-out" class="w-4 h-4"></i>
             <span>تسجيل الخروج</span>
           </button>
@@ -1946,15 +1946,15 @@
   <!-- Scripts with Cache Busters -->
   <!-- SweetAlert2 UI Modal & Notification Engine -->
   <script src="/js/sweetalert2.all.min.js"></script>
-  <script src="/js/i18n.js?v=20261119_width90_v1"></script>
-  <script src="/js/api.js?v=20261119_width90_v1"></script>
-  <script src="/js/tafqeet.js?v=20261119_width90_v1"></script>
-  <script src="/js/map.js?v=20261119_width90_v1"></script>
+  <script src="/js/i18n.js?v=20261129_fast_v1"></script>
+  <script src="/js/api.js?v=20261129_fast_v1"></script>
+  <script src="/js/tafqeet.js?v=20261129_fast_v1"></script>
+  <script src="/js/map.js?v=20261129_fast_v1"></script>
   <script src="/js/face-api.min.js"></script>
-  <script src="/js/face-service.js?v=20261119_width90_v1"></script>
-  <script src="/js/employee-ui.js?v=20261119_width90_v1"></script>
-  <script src="/js/manager-ui.js?v=20261119_width90_v1"></script>
-  <script src="/js/app.js?v=20261119_width90_v1"></script>
+  <script src="/js/face-service.js?v=20261129_fast_v1"></script>
+  <script src="/js/employee-ui.js?v=20261129_fast_v1"></script>
+  <script src="/js/manager-ui.js?v=20261129_fast_v1"></script>
+  <script src="/js/app.js?v=20261129_fast_v1"></script>
 
   <!-- PWA Service Worker & Install Handling -->
   <script>

@@ -505,8 +505,12 @@ router.post('/check-in', authenticateToken, async (req, res) => {
     const maxAccuracy = workplace.max_gps_accuracy_meters || 150;
     const clientAccuracy = parseFloat(accuracy) || 20;
 
+    // Smart GPS tolerance: compensates for mobile GPS drift indoors (up to 40m based on device accuracy uncertainty)
+    const gpsTolerance = Math.min(Math.max(clientAccuracy, 0), 40);
+    const isInsideGeofence = (distanceMeters <= allowedRadius) || ((distanceMeters - gpsTolerance) <= allowedRadius);
+
     let verificationStatus = 'verified';
-    if (distanceMeters > allowedRadius) {
+    if (!isInsideGeofence) {
       // Outside radius - BLOCK check-in
       const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
       logAudit(

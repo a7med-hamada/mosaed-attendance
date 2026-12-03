@@ -114,7 +114,7 @@ const App = {
       this.showAppView();
     } catch (err) {
       console.warn('Session expired or invalid:', err);
-      this.logout();
+      this.logout(true);
     }
   },
 
@@ -248,7 +248,40 @@ const App = {
     }
   },
 
-  async logout() {
+  async confirmLogout() {
+    this.closeMobileMenu();
+    let confirmed = false;
+    if (typeof Swal !== 'undefined') {
+      const res = await Swal.fire({
+        title: 'تأكيد تسجيل الخروج',
+        text: 'هل أنت متأكد من رغبتك في تسجيل الخروج من النظام؟',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonColor: '#e11d48',
+        cancelButtonColor: '#64748b',
+        confirmButtonText: 'نعم، تسجيل الخروج',
+        cancelButtonText: 'إلغاء',
+        reverseButtons: true,
+        focusCancel: true,
+        customClass: {
+          popup: 'rounded-3xl dark:bg-slate-900 dark:text-white',
+          confirmButton: 'rounded-xl font-bold px-4 py-2.5 text-sm',
+          cancelButton: 'rounded-xl font-bold px-4 py-2.5 text-sm'
+        }
+      });
+      confirmed = res.isConfirmed;
+    } else {
+      confirmed = window.confirm('هل أنت متأكد من رغبتك في تسجيل الخروج من النظام؟');
+    }
+
+    if (!confirmed) return;
+    await this.logout(true);
+  },
+
+  async logout(confirmed = false) {
+    if (!confirmed) {
+      return this.confirmLogout();
+    }
     this.closeMobileMenu();
     try {
       await API.logout();

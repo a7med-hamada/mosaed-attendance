@@ -1,4 +1,4 @@
-const CACHE_NAME = 'waqty-qasetly-v18';
+const CACHE_NAME = 'waqty-fast-v23';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

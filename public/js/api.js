@@ -98,9 +98,12 @@ const API = {
   },
 
   logout() {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2000);
     return this.request('/auth/logout', {
-      method: 'POST'
-    }).catch(() => ({}));
+      method: 'POST',
+      signal: controller.signal
+    }).catch(() => ({})).finally(() => clearTimeout(timeoutId));
   },
 
   getMe() {

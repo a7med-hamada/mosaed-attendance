@@ -162,22 +162,54 @@ const EmployeeUI = {
       return;
     }
 
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
+    if (this._geoWatchId) {
+      navigator.geolocation.clearWatch(this._geoWatchId);
+      this._geoWatchId = null;
+    }
+
+    const onPosSuccess = (pos) => {
+      const newAcc = Math.round(pos.coords.accuracy);
+      if (!currentEmpPosition || newAcc <= currentEmpPosition.accuracy + 5) {
         currentEmpPosition = {
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
-          accuracy: Math.round(pos.coords.accuracy)
+          accuracy: newAcc
         };
         this.updateGpsCard();
-      },
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      onPosSuccess,
       (err) => {
         console.warn('Geolocation error:', err);
-        currentEmpPosition = null;
-        this.updateGpsCard(err.message);
+        if (!currentEmpPosition) {
+          this.updateGpsCard(err.message);
+        }
       },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
+
+    // Continuous GNSS satellite lock refinement (wakes GPS hardware for high accuracy)
+    try {
+      this._geoWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          onPosSuccess(pos);
+          if (pos.coords.accuracy <= 25 && this._geoWatchId) {
+            navigator.geolocation.clearWatch(this._geoWatchId);
+            this._geoWatchId = null;
+          }
+        },
+        null,
+        { enableHighAccuracy: true, maximumAge: 5000 }
+      );
+      setTimeout(() => {
+        if (this._geoWatchId) {
+          navigator.geolocation.clearWatch(this._geoWatchId);
+          this._geoWatchId = null;
+        }
+      }, 10000);
+    } catch (_) {}
   },
 
   openGpsEnableModal() {
@@ -365,14 +397,16 @@ const EmployeeUI = {
     let allowedRadius = 150;
 
     if (currentWorkplace) {
-      allowedRadius = currentWorkplace.allowed_radius_meters;
+      allowedRadius = currentWorkplace.allowed_radius_meters || 100;
       distance = calculateDistanceMeters(
         currentEmpPosition.latitude,
         currentEmpPosition.longitude,
         currentWorkplace.latitude,
         currentWorkplace.longitude
       );
-      isInside = distance <= allowedRadius;
+      // Smart GPS tolerance: compensates for mobile GPS drift indoors (up to 40m based on accuracy uncertainty)
+      const gpsTolerance = Math.min(Math.max(currentEmpPosition.accuracy || 0, 0), 40);
+      isInside = (distance <= allowedRadius) || ((distance - gpsTolerance) <= allowedRadius);
     }
 
     const accuracyWarning = currentEmpPosition.accuracy > 150;

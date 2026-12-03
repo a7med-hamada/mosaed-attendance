@@ -396,29 +396,77 @@ async function cloudSyncMiddleware(req, res, next) {
     return next();
   }
 
-  const isMutation = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method);
-  const isAuthRoute = req.path.includes('/login') || req.path.includes('/register') || req.path.includes('/refresh');
-
-  try {
-    const userCount = db.prepare('SELECT count(*) as c FROM users').get().c;
-    const mustForce = userCount === 0 || (isMutation && !isAuthRoute);
-    await loadFromCloud(mustForce);
-  } catch (error) {
-    console.error('[CloudSync] Request-time load failed:', error.message);
+  // Exempt session/logout/time routes from any cloud sync overhead
+  if (
+    req.path.includes('/logout') ||
+    req.path.includes('/refresh') ||
+    req.path.includes('/me') ||
+    req.path.includes('/system/time')
+  ) {
+    return next();
   }
 
-  if (isMutation && !isAuthRoute) {
-    const origJson = res.json.bind(res);
-    res.json = async function (body) {
-      if (res.statusCode < 400 && (!body || body.success !== false)) {
-        try {
-          const { createCompanySnapshot } = require('./company-backup');
-          const targetManager = (req.user && (req.user.manager_id || req.user.id)) || 1;
-          createCompanySnapshot(targetManager, `${req.method}_${req.path.replace(/\//g, '_')}`);
-        } catch (_) {}
-        await saveToCloud();
+  const isAuthRoute = req.path.includes('/login') || req.path.includes('/register');
+  const isMutation = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method);
+
+  if (process.env.VERCEL) {
+    // Serverless environment: keep ephemeral /tmp DB synced with cloud storage
+    try {
+      const userCount = db.prepare('SELECT count(*) as c FROM users').get().c;
+      if (isAuthRoute) {
+        if (!initialLoadDone || userCount === 0) {
+          await loadFromCloud(userCount === 0);
+        }
+        return next();
       }
-      return origJson(body);
+      const mustForce = userCount === 0 || isMutation;
+      await loadFromCloud(mustForce);
+    } catch (error) {
+      console.error('[CloudSync] Request-time load failed:', error.message);
+    }
+
+    if (isMutation) {
+      const origJson = res.json.bind(res);
+      res.json = async function (body) {
+        if (res.statusCode < 400 && (!body || body.success !== false)) {
+          try {
+            const { createCompanySnapshot } = require('./company-backup');
+            const targetManager = (req.user && (req.user.manager_id || req.user.id)) || 1;
+            createCompanySnapshot(targetManager, `${req.method}_${req.path.replace(/\//g, '_')}`);
+          } catch (_) {}
+          try {
+            await saveToCloud();
+          } catch (_) {}
+        }
+        return origJson(body);
+      };
+    }
+
+    return next();
+  }
+
+  // Local environment: SQLite on disk is authoritative; respond immediately and sync asynchronously
+  if (isAuthRoute) {
+    return next();
+  }
+
+  if (isMutation) {
+    const origJson = res.json.bind(res);
+    res.json = function (body) {
+      const result = origJson(body);
+      if (res.statusCode < 400 && (!body || body.success !== false)) {
+        setImmediate(async () => {
+          try {
+            const { createCompanySnapshot } = require('./company-backup');
+            const targetManager = (req.user && (req.user.manager_id || req.user.id)) || 1;
+            createCompanySnapshot(targetManager, `${req.method}_${req.path.replace(/\//g, '_')}`);
+          } catch (_) {}
+          try {
+            await saveToCloud();
+          } catch (_) {}
+        });
+      }
+      return result;
     };
   }
 

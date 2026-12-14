@@ -123,6 +123,12 @@ function checkAndMarkAutoAbsences() {
     }
 
     const today = getTodayString();
+    const startSetting = db.prepare(`SELECT value FROM company_settings WHERE key = 'auto_absence_start_date'`).get();
+    const autoAbsenceStartDate = (startSetting && startSetting.value) || '2026-12-15';
+    if (today < autoAbsenceStartDate) {
+      return;
+    }
+
     const currentTime = getCurrentTimeString();
     const currentMins = timeToMinutes(currentTime);
 
@@ -229,6 +235,9 @@ function checkAndMarkAutoAbsences() {
         continue;
       }
 
+      const workingDays = (emp.working_days || '0,1,2,3,4,5,6').split(',').map(s => s.trim());
+      if (!workingDays.includes(dayOfWeek)) continue;
+
       const mgrCtx = getManagerScheduleContext(emp.manager_id || 1);
       let cutoffMins = timeToMinutes(emp.absence_threshold);
       let schedStart = emp.start_time;
@@ -265,10 +274,6 @@ function checkAndMarkAutoAbsences() {
           schedStart = mgrCtx.shifts[0].start_time;
           schedEnd = mgrCtx.shifts[mgrCtx.shifts.length - 1].end_time;
         }
-      } else {
-        // Normal single-shift mode: check employee's scheduled working_days
-        const workingDays = (emp.working_days || '0,1,2,3,4,5,6').split(',').map(s => s.trim());
-        if (!workingDays.includes(dayOfWeek)) continue;
       }
 
       if (currentMins >= cutoffMins) {

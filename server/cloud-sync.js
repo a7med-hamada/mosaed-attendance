@@ -97,6 +97,7 @@ const SYNC_TABLES = [
 ];
 
 let initialLoadDone = false;
+let lastLoadSucceeded = false;
 let lastSyncTime = 0;
 let lastKnownUpdatedAt = null;
 let syncInProgress = null;
@@ -277,7 +278,7 @@ async function loadFromCloud(force = false) {
     try {
       const token = getSyncToken();
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 4000);
+      const timeout = setTimeout(() => controller.abort(), 15000);
 
       const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(GIST_ID)}?t=${now}`, {
         headers: {
@@ -294,13 +295,22 @@ async function loadFromCloud(force = false) {
 
       const data = await res.json();
       const file = data.files && data.files['mosaed_cloud_db.json'];
-      if (!file) return;
+      if (!file) {
+        initialLoadDone = true;
+        lastLoadSucceeded = true;
+        lastSyncTime = Date.now();
+        return;
+      }
 
       let rawContent = file.content;
       if (file.truncated && file.raw_url) {
+        const rawCtrl = new AbortController();
+        const rawTimeout = setTimeout(() => rawCtrl.abort(), 15000);
         const rawRes = await fetch(file.raw_url, {
-          headers: { 'Authorization': `Bearer ${token}`, 'Cache-Control': 'no-cache' }
+          headers: { 'Authorization': `Bearer ${token}`, 'Cache-Control': 'no-cache' },
+          signal: rawCtrl.signal
         });
+        clearTimeout(rawTimeout);
         if (rawRes.ok) {
           rawContent = await rawRes.text();
         } else {
@@ -310,6 +320,9 @@ async function loadFromCloud(force = false) {
 
       if (!rawContent) return;
       const snapshot = decryptSnapshot(rawContent);
+      if (!snapshot || !snapshot.tables) {
+        throw new Error('Decrypted cloud snapshot is invalid or empty.');
+      }
 
       const currentCount = db.prepare('SELECT count(*) as c FROM users').get().c;
       if (!initialLoadDone || force || currentCount === 0 || snapshot.updatedAt !== lastKnownUpdatedAt) {
@@ -317,10 +330,10 @@ async function loadFromCloud(force = false) {
         lastKnownUpdatedAt = snapshot.updatedAt;
       }
       initialLoadDone = true;
+      lastLoadSucceeded = true;
       lastSyncTime = Date.now();
     } catch (err) {
       console.warn('[CloudSync] Load warning:', err.message);
-      initialLoadDone = true;
       lastSyncTime = Date.now();
     } finally {
       syncInProgress = null;
@@ -334,6 +347,14 @@ async function saveToCloud() {
   if (!CLOUD_SYNC_ENABLED) return;
 
   try {
+    if (!lastLoadSucceeded) {
+      await loadFromCloud(true);
+      if (!lastLoadSucceeded) {
+        console.warn('[CloudSync] Refusing to save before a verified cloud load succeeds.');
+        return;
+      }
+    }
+
     const userCount = db.prepare('SELECT count(*) as c FROM users').get().c;
     if (userCount === 0) {
       console.warn('[CloudSync] Refusing to save empty database to cloud.');
@@ -359,7 +380,7 @@ async function saveToCloud() {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6000);
+    const timeout = setTimeout(() => controller.abort(), 15000);
 
     const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(GIST_ID)}`, {
       method: 'PATCH',

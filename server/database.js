@@ -564,6 +564,7 @@ try {
     { key: 'overtime_timing_mode', value: 'after_shift', category: 'overtime', description: 'وقت احتساب الإضافي: after_shift, before_shift, both' },
     { key: 'overtime_min_minutes', value: '15', category: 'overtime', description: 'الحد الأدنى بالدقائق لبدء احتساب الإضافي' },
     { key: 'auto_mark_absences', value: '1', category: 'attendance', description: 'التسجيل التلقائي للغياب عند عدم تسجيل الحضور' },
+    { key: 'auto_absence_start_date', value: '2026-12-15', category: 'attendance', description: 'تاريخ بدء تطبيق التسجيل التلقائي للغياب' },
     { key: 'work_from_home_enabled', value: '0', category: 'wfh', description: 'تفعيل نظام العمل من المنزل (شغل من البيت)' }
   ];
 

@@ -75,6 +75,12 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
       return;
     }
 
+    // Do not retroactively modify old reports before the configured start date
+    const autoAbsenceStartDate = settings['auto_absence_start_date'] || '2026-12-15';
+    if (today <= autoAbsenceStartDate) {
+      return;
+    }
+
     const weekendDaysStr = settings['weekend_days'] || '5';
     const weekendDays = (weekendDaysStr === 'none' || !weekendDaysStr) ? [] : weekendDaysStr.split(',').map(s => s.trim());
     const absenceRate = parseFloat(settings['deduction_absence_rate'] || '100');
@@ -123,6 +129,7 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
     for (let day = 1; day <= daysInMonth; day++) {
       const dateStr = `${yearStr}-${monthStr}-${String(day).padStart(2, '0')}`;
       if (dateStr >= today) break; // Today is handled dynamically by checkAndMarkAutoAbsences
+      if (dateStr < autoAbsenceStartDate) continue; // Preserve historical reports prior to start date
 
       const dayOfWeek = String(new Date(dateStr + 'T12:00:00').getDay());
       if (weekendDays.includes(dayOfWeek)) {
@@ -136,11 +143,9 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
         if (emp.role === 'manager' && dateStr < mgrStartDate) continue;
         if (emp.hire_date && emp.hire_date > dateStr) continue;
 
-        // In normal single-shift mode, also respect employee schedule's working_days
-        if (scheduleMode !== 'shifts') {
-          const empWorkingDays = (emp.working_days || '0,1,2,3,4,5,6').split(',').map(s => s.trim());
-          if (!empWorkingDays.includes(dayOfWeek)) continue;
-        }
+        // Respect employee's configured working days in both normal and shifts modes
+        const empWorkingDays = (emp.working_days || '0,1,2,3,4,5,6').split(',').map(s => s.trim());
+        if (!empWorkingDays.includes(dayOfWeek)) continue;
 
         const currentEmpAbsenceRate = (emp.role === 'manager' && emp.base_salary > 0)
           ? Math.round(emp.base_salary / 30)

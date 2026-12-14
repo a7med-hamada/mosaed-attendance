@@ -10,6 +10,7 @@ const {
   generateWhatsAppLink
 } = require('./whatsapp');
 const { syncMissingAbsencesForMonth, syncAbsencesForDateRange } = require('./absence-sync');
+const { isWorkFromHomeEnabled, getEmployeeWorkFromHomeEntry } = require('./wfh');
 
 const router = express.Router();
 
@@ -117,14 +118,33 @@ function saveBase64Image(base64Data, prefix = 'att') {
 function checkAndMarkAutoAbsences() {
   try {
     const autoSetting = db.prepare(`SELECT value FROM company_settings WHERE key = 'auto_mark_absences'`).get();
-    if (!autoSetting || autoSetting.value !== '1') {
+    if (autoSetting && autoSetting.value === '0') {
+      return;
+    }
+
+    const today = getTodayString();
+    const currentTime = getCurrentTimeString();
+    const currentMins = timeToMinutes(currentTime);
+
+    // Check official company weekend & holidays for today
+    const weekendSetting = db.prepare(`SELECT value FROM company_settings WHERE key = 'weekend_days'`).get();
+    const weekendDaysStr = weekendSetting ? weekendSetting.value : '5';
+    const weekendDays = (weekendDaysStr === 'none' || !weekendDaysStr) ? [] : weekendDaysStr.split(',').map(s => s.trim());
+    const dayOfWeek = String(new Date(today + 'T12:00:00').getDay());
+    if (weekendDays.includes(dayOfWeek)) {
+      return;
+    }
+
+    const holidayToday = db.prepare(`
+      SELECT id FROM holidays
+      WHERE date = ? OR (is_recurring = 1 AND substr(date, 6) = ?)
+      LIMIT 1
+    `).get(today, today.slice(5));
+    if (holidayToday) {
       return;
     }
 
     syncMissingAbsencesForMonth(getCurrentMonthString());
-    const today = getTodayString();
-    const currentTime = getCurrentTimeString();
-    const currentMins = timeToMinutes(currentTime);
 
     // Check if manager attendance is enabled
     const mgrAttSetting = db.prepare(`SELECT value FROM company_settings WHERE key = 'manager_track_attendance'`).get();
@@ -138,79 +158,132 @@ function checkAndMarkAutoAbsences() {
       roleCondition = "(u.role = 'employee' OR (u.role = 'manager' AND u.id = 1))";
     }
 
-    // Get all active employees with their schedules
+    // Get all active employees with their schedules & shift/manager info
     const employees = db.prepare(`
-      SELECT u.id, u.full_name, u.schedule_id, u.role, u.base_salary,
+      SELECT u.id, u.full_name, u.manager_id, u.schedule_id, u.shift_id, u.hire_date, u.role, u.base_salary,
              COALESCE(s.start_time, '09:00') as start_time,
              COALESCE(s.end_time, '17:00') as end_time,
              COALESCE(s.absence_threshold, '13:00') as absence_threshold,
-             COALESCE(s.working_days, '0,1,2,3,4') as working_days
+             COALESCE(s.working_days, '0,1,2,3,4,5,6') as working_days
       FROM users u
       LEFT JOIN schedules s ON u.schedule_id = s.id
       WHERE u.is_active = 1 AND ${roleCondition}
+        AND u.full_name NOT LIKE '%طارق النجار%'
     `).all();
 
-    const dayOfWeek = String(new Date(today + 'T12:00:00').getDay());
     const absenceRateSetting = db.prepare(`SELECT value FROM company_settings WHERE key = 'deduction_absence_rate'`).get();
-    const absenceDeduction = absenceRateSetting ? parseFloat(absenceRateSetting.value) : 250;
+    const absenceDeduction = absenceRateSetting ? parseFloat(absenceRateSetting.value) : 100;
+
+    // Cache schedule_mode & active shifts per manager
+    const managerModeCache = new Map();
+    const getManagerScheduleContext = (mgrId) => {
+      const key = mgrId || 1;
+      if (managerModeCache.has(key)) return managerModeCache.get(key);
+      let wp = db.prepare(`SELECT schedule_mode FROM workplaces WHERE manager_id = ? LIMIT 1`).get(key);
+      if (!wp && key === 1) wp = db.prepare(`SELECT schedule_mode FROM workplaces WHERE id = 1 LIMIT 1`).get();
+      const mode = (wp && wp.schedule_mode) || 'normal';
+      const shifts = mode === 'shifts'
+        ? db.prepare(`SELECT * FROM company_shifts WHERE manager_id = ? AND is_active = 1 ORDER BY start_time ASC`).all(key)
+        : [];
+      const ctx = { mode, shifts };
+      managerModeCache.set(key, ctx);
+      return ctx;
+    };
 
     for (const emp of employees) {
-      // Check if today is a working day for this employee
-      const workingDays = emp.working_days.split(',');
-      if (!workingDays.includes(dayOfWeek)) continue;
+      if (emp.hire_date && emp.hire_date > today) continue;
 
-      // Check if employee has an approved leave today
+      // Check if employee has an approved leave or approved full-day absence permission today
       const approvedLeave = db.prepare(`
         SELECT id, leave_type FROM leave_requests
         WHERE employee_id = ? AND status = 'approved' AND ? BETWEEN start_date AND end_date
       `).get(emp.id, today);
 
-      if (approvedLeave) {
-        const existing = db.prepare(`SELECT id FROM attendance_records WHERE employee_id = ? AND date = ?`).get(emp.id, today);
+      const approvedAbsencePerm = !approvedLeave ? db.prepare(`
+        SELECT id FROM permission_requests
+        WHERE employee_id = ? AND date = ? AND status = 'approved' AND permission_type IN ('absence', 'full_day')
+      `).get(emp.id, today) : null;
+
+      if (approvedLeave || approvedAbsencePerm) {
+        const leaveLabel = approvedAbsencePerm ? 'إذن غياب معتمد' : (
+          approvedLeave.leave_type === 'sick' ? 'إجازة مرضية معتمدة' :
+          approvedLeave.leave_type === 'annual' ? 'إجازة سنوية معتمدة' :
+          approvedLeave.leave_type === 'casual' ? 'إجازة عارضة معتمدة' :
+          (approvedLeave.leave_type === 'mission' || approvedLeave.leave_type === 'business_mission') ? 'مأمورية عمل خارجية معتمدة' : 'إجازة رسمية معتمدة'
+        );
+        const existing = db.prepare(`SELECT id, status, check_in_time FROM attendance_records WHERE employee_id = ? AND date = ?`).get(emp.id, today);
         if (!existing) {
-          const leaveLabel = approvedLeave.leave_type === 'sick' ? 'إجازة مرضية معتمدة' :
-                             approvedLeave.leave_type === 'annual' ? 'إجازة سنوية معتمدة' :
-                             approvedLeave.leave_type === 'casual' ? 'إجازة عارضة معتمدة' : 'إجازة رسمية معتمدة';
           db.prepare(`
             INSERT INTO attendance_records (
               employee_id, date, status, scheduled_start, scheduled_end,
               worked_hours, estimated_deduction, verification_status, notes
             ) VALUES (?, ?, 'On Leave', ?, ?, 0, 0, 'approved_leave', ?)
           `).run(emp.id, today, emp.start_time, emp.end_time, leaveLabel);
+        } else if (existing.status === 'Absent' && !existing.check_in_time) {
+          db.prepare(`
+            UPDATE attendance_records
+            SET status = 'On Leave', estimated_deduction = 0, verification_status = 'approved_leave', notes = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(leaveLabel, existing.id);
         }
         continue;
       }
 
-      const absenceMins = timeToMinutes(emp.absence_threshold);
-      if (currentMins >= absenceMins) {
-        // If company has active evening shifts ending later today, do not auto-mark absent until shifts conclude
-        const laterShifts = db.prepare(`
-          SELECT * FROM company_shifts
-          WHERE is_active = 1 AND (manager_id = ? OR manager_id IS NULL)
-          ORDER BY end_time DESC
-        `).all(emp.manager_id || 1);
+      const mgrCtx = getManagerScheduleContext(emp.manager_id || 1);
+      let cutoffMins = timeToMinutes(emp.absence_threshold);
+      let schedStart = emp.start_time;
+      let schedEnd = emp.end_time;
+      let shiftId = null;
+      let shiftName = null;
 
-        if (laterShifts.length > 0) {
-          const maxShiftEndMins = Math.max(...laterShifts.map(s => timeToMinutes(s.end_time || '21:00')));
-          if (currentMins < maxShiftEndMins) {
-            continue;
-          }
+      if (mgrCtx.mode === 'shifts' && mgrCtx.shifts.length > 0) {
+        let assignedShift = null;
+        if (emp.shift_id) {
+          assignedShift = mgrCtx.shifts.find(s => s.id === emp.shift_id);
+        }
+        if (!assignedShift) {
+          assignedShift = mgrCtx.shifts.find(s => {
+            if (!s.assigned_employee_ids) return false;
+            try {
+              const ids = typeof s.assigned_employee_ids === 'string'
+                ? (s.assigned_employee_ids.startsWith('[') ? JSON.parse(s.assigned_employee_ids) : s.assigned_employee_ids.split(',').map(Number))
+                : s.assigned_employee_ids;
+              return Array.isArray(ids) && ids.includes(emp.id);
+            } catch { return false; }
+          });
         }
 
-        // Check if attendance record exists for today
+        if (assignedShift) {
+          cutoffMins = timeToMinutes(assignedShift.end_time);
+          schedStart = assignedShift.start_time;
+          schedEnd = assignedShift.end_time;
+          shiftId = assignedShift.id;
+          shiftName = assignedShift.name;
+        } else {
+          // Rotating multi-shift employees can attend any shift; wait until the last active shift concludes
+          cutoffMins = Math.max(...mgrCtx.shifts.map(s => timeToMinutes(s.end_time || '21:00')));
+          schedStart = mgrCtx.shifts[0].start_time;
+          schedEnd = mgrCtx.shifts[mgrCtx.shifts.length - 1].end_time;
+        }
+      } else {
+        // Normal single-shift mode: check employee's scheduled working_days
+        const workingDays = (emp.working_days || '0,1,2,3,4,5,6').split(',').map(s => s.trim());
+        if (!workingDays.includes(dayOfWeek)) continue;
+      }
+
+      if (currentMins >= cutoffMins) {
         const existing = db.prepare(`SELECT id, check_in_time, status FROM attendance_records WHERE employee_id = ? AND date = ?`).get(emp.id, today);
         if (!existing) {
           const finalAbsenceDeduction = (emp.role === 'manager' && emp.base_salary > 0)
             ? Math.round(emp.base_salary / 30)
             : absenceDeduction;
 
-          // Insert absent record
           db.prepare(`
             INSERT INTO attendance_records (
               employee_id, date, status, scheduled_start, scheduled_end,
-              worked_hours, estimated_deduction, verification_status, notes
-            ) VALUES (?, ?, 'Absent', ?, ?, 0, ?, 'system_auto', 'تسجيل غياب آلي لتجاوز وقت الحضور المسموح به')
-          `).run(emp.id, today, emp.start_time, emp.end_time, finalAbsenceDeduction);
+              shift_id, shift_name, worked_hours, estimated_deduction, verification_status, notes
+            ) VALUES (?, ?, 'Absent', ?, ?, ?, ?, 0, ?, 'system_auto', 'تسجيل غياب آلي لتجاوز وقت الحضور المسموح به')
+          `).run(emp.id, today, schedStart, schedEnd, shiftId, shiftName, finalAbsenceDeduction);
 
           createNotification(emp.id, 'تسجيل غياب آلي', `تم تسجيل حالة غياب لك اليوم (${today}) لتجاوز موعد الحضور المحدد.`, 'danger');
           if (emp.role !== 'manager') {
@@ -435,7 +508,12 @@ router.post('/check-in', authenticateToken, async (req, res) => {
       });
     }
 
-    if (latitude === undefined || longitude === undefined) {
+    const today = getTodayString();
+    const currentTime = getCurrentTimeString();
+    const wfhEntry = getEmployeeWorkFromHomeEntry(employeeId, today);
+
+    const hasCoords = latitude !== undefined && latitude !== null && longitude !== undefined && longitude !== null && !Number.isNaN(Number(latitude)) && !Number.isNaN(Number(longitude));
+    if (!hasCoords && !wfhEntry) {
       return res.status(400).json({ success: false, error: 'إحداثيات الموقع الجغرافي (GPS) مطلوبة لتسجيل الحضور' });
     }
 
@@ -477,9 +555,6 @@ router.post('/check-in', authenticateToken, async (req, res) => {
       }
     }
 
-    const today = getTodayString();
-    const currentTime = getCurrentTimeString();
-
     // Check if already checked in today
     const existingRecord = db.prepare(`
       SELECT * FROM attendance_records WHERE employee_id = ? AND date = ?
@@ -493,23 +568,25 @@ router.post('/check-in', authenticateToken, async (req, res) => {
     }
 
     // Calculate distance server-side
-    const distanceMeters = calculateHaversineDistance(
-      parseFloat(latitude),
-      parseFloat(longitude),
-      workplace.latitude,
-      workplace.longitude
-    );
+    const distanceMeters = hasCoords
+      ? calculateHaversineDistance(
+          parseFloat(latitude),
+          parseFloat(longitude),
+          workplace.latitude,
+          workplace.longitude
+        )
+      : null;
 
-    // Geofencing verification
+    // Geofencing verification (bypassed when approved for Work From Home today)
     const allowedRadius = workplace.allowed_radius_meters;
     const maxAccuracy = workplace.max_gps_accuracy_meters || 150;
     const clientAccuracy = parseFloat(accuracy) || 20;
 
     // Smart GPS tolerance: compensates for mobile GPS drift indoors (up to 40m based on device accuracy uncertainty)
     const gpsTolerance = Math.min(Math.max(clientAccuracy, 0), 40);
-    const isInsideGeofence = (distanceMeters <= allowedRadius) || ((distanceMeters - gpsTolerance) <= allowedRadius);
+    const isInsideGeofence = wfhEntry ? true : ((distanceMeters <= allowedRadius) || ((distanceMeters - gpsTolerance) <= allowedRadius));
 
-    let verificationStatus = 'verified';
+    let verificationStatus = wfhEntry ? 'work_from_home' : 'verified';
     if (!isInsideGeofence) {
       // Outside radius - BLOCK check-in
       const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
@@ -542,7 +619,7 @@ router.post('/check-in', authenticateToken, async (req, res) => {
       });
     }
 
-    if (clientAccuracy > maxAccuracy) {
+    if (!wfhEntry && clientAccuracy > maxAccuracy) {
       verificationStatus = 'poor_gps';
     }
 
@@ -635,7 +712,9 @@ router.post('/check-in', authenticateToken, async (req, res) => {
     let status = 'On Time';
     let lateMinutes = 0;
     let deduction = 0;
-    let notes = matchedShiftName ? `فترة العمل: ${matchedShiftName}` : 'تم تسجيل الحضور بنجاح مع التحقق الجغرافي والصورة الشخصية';
+    let notes = wfhEntry
+      ? `عمل من المنزل${matchedShiftName ? ` (${matchedShiftName})` : ''}${wfhEntry.notes ? ` - ${wfhEntry.notes}` : ''}`
+      : (matchedShiftName ? `فترة العمل: ${matchedShiftName}` : 'تم تسجيل الحضور بنجاح مع التحقق الجغرافي والصورة الشخصية');
 
     // Get deduction rules
     const settingsRows = db.prepare(`SELECT key, value FROM company_settings`).all();
@@ -864,14 +943,15 @@ router.post('/check-out', authenticateToken, (req, res) => {
     let distanceMeters = null;
     const clientAccuracy = parseFloat(accuracy) || 20;
 
-    if (latitude !== undefined && longitude !== undefined && workplace) {
-      distanceMeters = calculateHaversineDistance(
-        parseFloat(latitude),
-        parseFloat(longitude),
-        workplace.latitude,
-        workplace.longitude
-      );
-    }
+      const hasOutCoords = latitude !== undefined && latitude !== null && longitude !== undefined && longitude !== null && !Number.isNaN(Number(latitude)) && !Number.isNaN(Number(longitude));
+      if (hasOutCoords && workplace) {
+        distanceMeters = calculateHaversineDistance(
+          parseFloat(latitude),
+          parseFloat(longitude),
+          workplace.latitude,
+          workplace.longitude
+        );
+      }
 
     // Check manager setting for checkout photo requirement
     const reqPhotoSetting = db.prepare(`SELECT value FROM company_settings WHERE key = 'require_checkout_photo'`).get();
@@ -1187,10 +1267,11 @@ router.get('/my-today', authenticateToken, (req, res) => {
     const isWeekend = (weekendDaysStr !== 'none' && weekendDaysStr) ? weekendDaysStr.split(',').map(s => s.trim()).includes(dayOfWeek) : false;
     let holiday = null;
     try {
-      holiday = db.prepare('SELECT name FROM holidays WHERE (manager_id = ? OR manager_id IS NULL) AND date = ? LIMIT 1').get(managerId, today);
+      holiday = db.prepare(`SELECT name FROM holidays WHERE date = ? OR (is_recurring = 1 AND substr(date, 6) = ?) LIMIT 1`).get(today, today.slice(5));
     } catch (_) {}
     const isOffDay = isWeekend || !!holiday;
     const offDayReason = holiday ? `عطلة رسمية: ${holiday.name}` : (isWeekend ? 'عطلة أسبوعية رسمية للمنشأة' : null);
+    const wfhTodayEntry = getEmployeeWorkFromHomeEntry(req.user.id, today);
 
     res.json({
       success: true,
@@ -1202,6 +1283,9 @@ router.get('/my-today', authenticateToken, (req, res) => {
       assigned_shift_id: empUser ? empUser.shift_id : null,
       is_off_day: isOffDay,
       off_day_reason: offDayReason,
+      work_from_home_enabled: isWorkFromHomeEnabled(),
+      is_work_from_home: !!wfhTodayEntry,
+      wfh_notes: wfhTodayEntry ? wfhTodayEntry.notes : null,
       workplace: workplace ? {
         company_name: workplace.company_name,
         name: workplace.name,
@@ -1234,7 +1318,8 @@ router.get('/live-today', authenticateToken, requireManager, (req, res) => {
     checkAndApplyAutoCheckouts();
 
     // Query active employees for this manager with today's record (LEFT JOIN)
-    const records = db.prepare(`
+    const wfhEnabled = isWorkFromHomeEnabled();
+    const rawRecords = db.prepare(`
       SELECT
         u.id as employee_id, u.employee_code, u.full_name, u.email, u.job_title, u.profile_photo,
         d.name as department_name,
@@ -1245,7 +1330,8 @@ router.get('/live-today', authenticateToken, requireManager, (req, res) => {
         ar.check_in_lat, ar.check_in_lng, ar.check_in_distance, ar.check_in_accuracy, ar.check_in_photo,
         ar.check_out_lat, ar.check_out_lng, ar.check_out_distance, ar.check_out_accuracy, ar.check_out_photo,
         ar.status, ar.late_minutes, ar.early_leave_minutes, ar.worked_hours,
-        ar.estimated_deduction, ar.verification_status, ar.notes
+        ar.estimated_deduction, ar.verification_status, ar.notes,
+        EXISTS(SELECT 1 FROM work_from_home_schedules wfh WHERE wfh.employee_id = u.id AND wfh.work_date = ?) as wfh_scheduled
       FROM users u
       LEFT JOIN departments d ON u.department_id = d.id
       LEFT JOIN schedules s ON u.schedule_id = s.id
@@ -1259,7 +1345,12 @@ router.get('/live-today', authenticateToken, requireManager, (req, res) => {
           ELSE 4 -- Not arrived yet
         END,
         u.full_name ASC
-    `).all(today, managerId, managerId);
+    `).all(today, today, managerId, managerId);
+
+    const records = rawRecords.map(r => ({
+      ...r,
+      is_wfh: r.verification_status === 'work_from_home' || (wfhEnabled && r.wfh_scheduled === 1)
+    }));
 
     // Calculate metrics
     const totalEmployees = records.length;

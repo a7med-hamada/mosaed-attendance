@@ -131,6 +131,7 @@ function createCompanySnapshot(targetManagerId, triggerAction = 'auto_snapshot',
     const leaves = db.prepare(`SELECT * FROM leave_requests WHERE employee_id IN (${placeholders})`).all(...allUserIds);
     const permissions = db.prepare(`SELECT * FROM permission_requests WHERE employee_id IN (${placeholders})`).all(...allUserIds);
     const faceResets = db.prepare(`SELECT * FROM face_reset_requests WHERE employee_id IN (${placeholders})`).all(...allUserIds);
+    const workFromHomeSchedules = db.prepare(`SELECT * FROM work_from_home_schedules WHERE employee_id IN (${placeholders})`).all(...allUserIds);
     const settings = db.prepare(`SELECT * FROM company_settings`).all();
 
     const snapshotPayload = {
@@ -154,6 +155,7 @@ function createCompanySnapshot(targetManagerId, triggerAction = 'auto_snapshot',
         leaves,
         permissions,
         faceResets,
+        workFromHomeSchedules,
         settings
       }
     };
@@ -240,6 +242,7 @@ async function restoreCompanyData(companyIdentifier, specificBackupId = null) {
     leaves = [],
     permissions = [],
     faceResets = [],
+    workFromHomeSchedules = [],
     settings = []
   } = payload.tables;
 
@@ -261,6 +264,7 @@ async function restoreCompanyData(companyIdentifier, specificBackupId = null) {
       db.prepare(`DELETE FROM leave_requests WHERE employee_id IN (${p})`).run(...allUserIds);
       db.prepare(`DELETE FROM permission_requests WHERE employee_id IN (${p})`).run(...allUserIds);
       db.prepare(`DELETE FROM face_reset_requests WHERE employee_id IN (${p})`).run(...allUserIds);
+      db.prepare(`DELETE FROM work_from_home_schedules WHERE employee_id IN (${p})`).run(...allUserIds);
       db.prepare(`DELETE FROM users WHERE id IN (${p})`).run(...allUserIds);
     }
 
@@ -307,6 +311,7 @@ async function restoreCompanyData(companyIdentifier, specificBackupId = null) {
     insertDynamic('leave_requests', leaves);
     insertDynamic('permission_requests', permissions);
     insertDynamic('face_reset_requests', faceResets);
+    insertDynamic('work_from_home_schedules', workFromHomeSchedules);
 
     // 6. Restore Settings (merge without overwriting system settings)
     if (Array.isArray(settings) && settings.length > 0) {

@@ -1,9 +1,55 @@
-const { db, getCurrentMonthString } = require('./database');
+const { db, getCurrentMonthString, getTodayString } = require('./database');
+
+function getLeaveLabel(leave, absencePerm) {
+  if (absencePerm) return 'إذن غياب معتمد';
+  if (!leave) return 'إجازة رسمية معتمدة';
+  switch (leave.leave_type) {
+    case 'sick': return 'إجازة مرضية معتمدة';
+    case 'annual': return 'إجازة سنوية معتمدة';
+    case 'casual': return 'إجازة عارضة معتمدة';
+    case 'mission':
+    case 'business_mission': return 'مأمورية عمل خارجية معتمدة';
+    default: return 'إجازة رسمية معتمدة';
+  }
+}
+
+function resolveEmployeeShiftTimes(emp, scheduleMode, activeShifts) {
+  if (scheduleMode !== 'shifts' || !activeShifts || activeShifts.length === 0) {
+    return { start: emp.start_time, end: emp.end_time, shiftId: null, shiftName: null };
+  }
+  let matched = null;
+  if (emp.shift_id) {
+    matched = activeShifts.find(s => s.id === emp.shift_id);
+  }
+  if (!matched) {
+    matched = activeShifts.find(s => {
+      if (!s.assigned_employee_ids) return false;
+      try {
+        const ids = typeof s.assigned_employee_ids === 'string'
+          ? (s.assigned_employee_ids.startsWith('[') ? JSON.parse(s.assigned_employee_ids) : s.assigned_employee_ids.split(',').map(Number))
+          : s.assigned_employee_ids;
+        return Array.isArray(ids) && ids.includes(emp.id);
+      } catch {
+        return false;
+      }
+    });
+  }
+  if (!matched) {
+    matched = activeShifts[0];
+  }
+  return {
+    start: matched.start_time || emp.start_time,
+    end: matched.end_time || emp.end_time,
+    shiftId: matched.id,
+    shiftName: matched.name
+  };
+}
 
 /**
  * Sync missing absences for a given month (YYYY-MM).
  * Automatically marks past working days where an employee did not attend as 'Absent'
- * with the company's absence deduction rate deducted.
+ * (across both single-shift and multi-shift modes) unless an approved leave or
+ * full-day absence permission exists.
  */
 function syncMissingAbsencesForMonth(month, managerId = null) {
   try {
@@ -11,7 +57,7 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
       month = getCurrentMonthString();
     }
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = getTodayString();
     const [yearStr, monthStr] = month.split('-');
     const year = parseInt(yearStr, 10);
     const mNum = parseInt(monthStr, 10);
@@ -24,8 +70,8 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
     const settings = {};
     settingsRows.forEach(r => settings[r.key] = r.value);
 
-    // Only auto-mark absences if explicitly enabled by the manager in settings
-    if (settings['auto_mark_absences'] !== '1') {
+    // Enabled by default unless explicitly turned off ('0')
+    if (settings['auto_mark_absences'] === '0') {
       return;
     }
 
@@ -37,9 +83,24 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
     const mgrStartDate = settings['manager_attendance_start_date'] || today;
 
     const targetMgrId = managerId || 1;
+    let wp = db.prepare(`SELECT schedule_mode FROM workplaces WHERE manager_id = ? LIMIT 1`).get(targetMgrId);
+    if (!wp && targetMgrId === 1) {
+      wp = db.prepare(`SELECT schedule_mode FROM workplaces WHERE id = 1 LIMIT 1`).get();
+    }
+    const scheduleMode = (wp && wp.schedule_mode) || 'normal';
+    const activeShifts = scheduleMode === 'shifts'
+      ? db.prepare(`SELECT * FROM company_shifts WHERE manager_id = ? AND is_active = 1 ORDER BY start_time ASC`).all(targetMgrId)
+      : [];
+
+    const holidayRows = db.prepare(`SELECT date, is_recurring FROM holidays`).all();
+    const isHolidayDate = (dStr) => {
+      const mmdd = dStr.slice(5);
+      return holidayRows.some(h => h.date === dStr || (h.is_recurring === 1 && h.date && h.date.slice(5) === mmdd));
+    };
+
     // Get active employees with schedule info (and manager if manager attendance is enabled)
     let empQuery = `
-      SELECT u.id, u.full_name, u.hire_date, u.manager_id, u.role, u.base_salary,
+      SELECT u.id, u.full_name, u.hire_date, u.manager_id, u.role, u.base_salary, u.shift_id,
              COALESCE(s.start_time, '09:00') as start_time,
              COALESCE(s.end_time, '17:00') as end_time,
              COALESCE(s.absence_threshold, '13:00') as absence_threshold,
@@ -57,44 +118,45 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
     if (isMgrTracked) empParams.push(targetMgrId);
     const employees = db.prepare(empQuery).all(...empParams);
 
-    const now = new Date();
-    const currentHours = String(now.getHours()).padStart(2, '0');
-    const currentMins = String(now.getMinutes()).padStart(2, '0');
-    const currentTimeStr = `${currentHours}:${currentMins}`;
-
     let hasChanges = false;
 
     for (let day = 1; day <= daysInMonth; day++) {
       const dateStr = `${yearStr}-${monthStr}-${String(day).padStart(2, '0')}`;
-      if (dateStr > today) break;
+      if (dateStr >= today) break; // Today is handled dynamically by checkAndMarkAutoAbsences
 
-      // If today, skip: today's attendance is managed dynamically in real time and employees may attend evening or subsequent shifts
-      if (dateStr === today) {
-        continue;
-      }
-
-      // Check day of week (0=Sunday ... 6=Saturday)
       const dayOfWeek = String(new Date(dateStr + 'T12:00:00').getDay());
       if (weekendDays.includes(dayOfWeek)) {
         continue; // Official weekend day is exempt
       }
+      if (isHolidayDate(dateStr)) {
+        continue; // Official holiday is exempt
+      }
 
       for (const emp of employees) {
-        // Skip if manager and date is prior to manager attendance start date
         if (emp.role === 'manager' && dateStr < mgrStartDate) continue;
-
-        // Skip if date is prior to employee's hire date
         if (emp.hire_date && emp.hire_date > dateStr) continue;
+
+        // In normal single-shift mode, also respect employee schedule's working_days
+        if (scheduleMode !== 'shifts') {
+          const empWorkingDays = (emp.working_days || '0,1,2,3,4,5,6').split(',').map(s => s.trim());
+          if (!empWorkingDays.includes(dayOfWeek)) continue;
+        }
 
         const currentEmpAbsenceRate = (emp.role === 'manager' && emp.base_salary > 0)
           ? Math.round(emp.base_salary / 30)
           : absenceRate;
 
-        // Check if employee has an approved leave
+        const schedTimes = resolveEmployeeShiftTimes(emp, scheduleMode, activeShifts);
+
         const leave = db.prepare(`
           SELECT id, leave_type FROM leave_requests
           WHERE employee_id = ? AND status = 'approved' AND ? BETWEEN start_date AND end_date
         `).get(emp.id, dateStr);
+
+        const absencePerm = !leave ? db.prepare(`
+          SELECT id FROM permission_requests
+          WHERE employee_id = ? AND date = ? AND status = 'approved' AND permission_type IN ('absence', 'full_day')
+        `).get(emp.id, dateStr) : null;
 
         const existing = db.prepare(`
           SELECT id, status, estimated_deduction, check_in_time
@@ -103,29 +165,34 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
         `).get(emp.id, dateStr);
 
         if (!existing) {
-          if (leave) {
-            const leaveLabel = leave.leave_type === 'sick' ? 'إجازة مرضية معتمدة' :
-                               leave.leave_type === 'annual' ? 'إجازة سنوية معتمدة' :
-                               leave.leave_type === 'casual' ? 'إجازة عارضة معتمدة' :
-                               (leave.leave_type === 'mission' || leave.leave_type === 'business_mission') ? 'مأمورية عمل خارجية معتمدة' : 'إجازة رسمية معتمدة';
+          if (leave || absencePerm) {
+            const leaveLabel = getLeaveLabel(leave, absencePerm);
             db.prepare(`
               INSERT INTO attendance_records (
                 employee_id, date, status, scheduled_start, scheduled_end,
-                worked_hours, estimated_deduction, verification_status, notes
-              ) VALUES (?, ?, 'On Leave', ?, ?, 0, 0, 'approved_leave', ?)
-            `).run(emp.id, dateStr, emp.start_time, emp.end_time, leaveLabel);
+                shift_id, shift_name, worked_hours, estimated_deduction, verification_status, notes
+              ) VALUES (?, ?, 'On Leave', ?, ?, ?, ?, 0, 0, 'approved_leave', ?)
+            `).run(emp.id, dateStr, schedTimes.start, schedTimes.end, schedTimes.shiftId, schedTimes.shiftName, leaveLabel);
             hasChanges = true;
           } else {
             db.prepare(`
               INSERT INTO attendance_records (
                 employee_id, date, status, scheduled_start, scheduled_end,
-                worked_hours, estimated_deduction, verification_status, notes
-              ) VALUES (?, ?, 'Absent', ?, ?, 0, ?, 'system_auto', 'تسجيل غياب آلي - تخلف عن تسجيل الحضور')
-            `).run(emp.id, dateStr, emp.start_time, emp.end_time, currentEmpAbsenceRate);
+                shift_id, shift_name, worked_hours, estimated_deduction, verification_status, notes
+              ) VALUES (?, ?, 'Absent', ?, ?, ?, ?, 0, ?, 'system_auto', 'تسجيل غياب آلي - تخلف عن تسجيل الحضور')
+            `).run(emp.id, dateStr, schedTimes.start, schedTimes.end, schedTimes.shiftId, schedTimes.shiftName, currentEmpAbsenceRate);
             hasChanges = true;
           }
-        } else if (existing.status === 'Absent' && (!existing.estimated_deduction || existing.estimated_deduction === 0)) {
-          // If absent record existed with 0 deduction, ensure the configured absence rate is applied
+        } else if ((leave || absencePerm) && existing.status === 'Absent' && !existing.check_in_time) {
+          // Retroactively excuse an auto-absent record if leave/absence permission was approved
+          const leaveLabel = getLeaveLabel(leave, absencePerm);
+          db.prepare(`
+            UPDATE attendance_records
+            SET status = 'On Leave', estimated_deduction = 0, verification_status = 'approved_leave', notes = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(leaveLabel, existing.id);
+          hasChanges = true;
+        } else if (!leave && !absencePerm && existing.status === 'Absent' && (!existing.estimated_deduction || existing.estimated_deduction === 0)) {
           db.prepare(`UPDATE attendance_records SET estimated_deduction = ? WHERE id = ?`).run(currentEmpAbsenceRate, existing.id);
           hasChanges = true;
         }

@@ -37,6 +37,7 @@ const ManagerUI = {
       { id: 'adjust_attendance', icon: 'shield-alert', label: isEn ? 'Adjust Attendance' : 'تعديل وإضافة الحضور ' },
       { id: 'leaderboard', icon: 'award', label: isEn ? 'Commitment Score' : 'مؤشر تقييم الالتزام' },
       { id: 'leaves', icon: 'calendar-check', label: isEn ? 'Leaves & Permissions' : 'الإجازات والأذونات' },
+      { id: 'wfh', icon: 'home', label: isEn ? 'Work From Home' : 'العمل من المنزل' },
       { id: 'hours', icon: 'calendar-clock', label: isEn ? 'Working Hours' : 'مواعيد العمل' },
       { id: 'workplace', icon: 'map-pin', label: isEn ? 'Workplace' : 'موقع العمل' },
       { id: 'branches', icon: 'git-branch', label: isEn ? 'Branches' : 'إدارة الفروع' },
@@ -120,6 +121,8 @@ const ManagerUI = {
       await this.renderLeaderboardSection();
     } else if (sectionId === 'leaves') {
       await this.renderLeavesSection();
+    } else if (sectionId === 'wfh') {
+      await this.renderWorkFromHomeSection();
     } else if (sectionId === 'hours') {
       await this.renderWorkingHoursSection();
     } else if (sectionId === 'workplace') {
@@ -605,6 +608,12 @@ const ManagerUI = {
                     ` : `
                       <span class="text-[10px] text-slate-400 font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800">دوام عام</span>
                     `}
+                    ${r.is_wfh ? `
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
+                        <i data-lucide="home" class="w-3 h-3 text-indigo-500"></i>
+                        <span>عمل من المنزل</span>
+                      </span>
+                    ` : ''}
                   </div>
                 </div>
               </div>
@@ -645,7 +654,11 @@ const ManagerUI = {
                 <div class="text-left">
                   ${r.check_in_time ? `
                     <span class="font-mono font-bold text-slate-900 dark:text-white text-xs block">${formatTime12(r.check_in_time)}</span>
-                    ${r.check_in_distance !== null && r.check_in_distance !== undefined ? `
+                    ${r.verification_status === 'work_from_home' ? `
+                      <span class="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                        🏠 عمل من المنزل
+                      </span>
+                    ` : (r.check_in_distance !== null && r.check_in_distance !== undefined ? `
                       <span class="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
                         داخل المقر (${r.check_in_distance}م)
                       </span>
@@ -653,7 +666,7 @@ const ManagerUI = {
                       <a href="https://www.google.com/maps?q=${r.check_in_lat},${r.check_in_lng}" target="_blank" class="text-[10px] text-blue-500 hover:underline font-mono">
                         فتح الخريطة
                       </a>
-                    ` : '')}
+                    ` : ''))}
                   ` : '<span class="text-slate-400 text-xs font-medium">—</span>'}
                 </div>
               </div>
@@ -1837,7 +1850,7 @@ const ManagerUI = {
       return;
     }
 
-    const permTypes = { late_arrival: 'إذن تأخير صباحي بعذر', early_departure: 'إذن انصراف مبكر', during_day: 'إذن خروج وعودة أثناء الدوام' };
+    const permTypes = { late_arrival: 'إذن تأخير صباحي بعذر', early_departure: 'إذن انصراف مبكر', during_day: 'إذن خروج وعودة أثناء الدوام', absence: 'إذن غياب يوم كامل بعذر', full_day: 'إذن غياب يوم كامل بعذر' };
     const statusBadges = {
       pending: '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">قيد الانتظار</span>',
       approved: '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">معتمد</span>',
@@ -4345,6 +4358,14 @@ const ManagerUI = {
                   <span class="text-[11px] text-slate-500">تنبيه عند تسجيل عدة موظفين من نفس الجهاز</span>
                 </div>
               </label>
+
+              <label class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 cursor-pointer md:col-span-2">
+                <input type="checkbox" id="rule-auto-mark-absences" class="rounded text-blue-600 focus:ring-blue-500 w-4 h-4" />
+                <div>
+                  <span class="font-bold text-slate-800 dark:text-slate-200 block">التسجيل التلقائي للغياب عند عدم تسجيل الحضور</span>
+                  <span class="text-[11px] text-slate-500">يُسجّل غياباً تلقائياً لأي موظف لم يحضر في يوم العمل (في نظام الوردية الواحدة أو الورديتين) ما لم يكن لديه إجازة أو إذن غياب معتمد</span>
+                </div>
+              </label>
             </div>
           </div>
 
@@ -4654,6 +4675,8 @@ const ManagerUI = {
       const s = res.settings || {};
       document.getElementById('rule-req-checkout-photo').checked = s.require_checkout_photo === '1';
       document.getElementById('rule-suspicious-ip').checked = s.suspicious_ip_detection === '1';
+      const autoAbsEl = document.getElementById('rule-auto-mark-absences');
+      if (autoAbsEl) autoAbsEl.checked = s.auto_mark_absences !== '0';
       document.getElementById('rule-enable-deductions').checked = s.enable_salary_deductions === '1';
       document.getElementById('rule-absence-rate').value = s.deduction_absence_rate || '100';
       document.getElementById('rule-half-day-rate').value = s.deduction_half_day_rate || '50';
@@ -4821,6 +4844,7 @@ const ManagerUI = {
     const data = {
       require_checkout_photo: document.getElementById('rule-req-checkout-photo').checked ? '1' : '0',
       suspicious_ip_detection: document.getElementById('rule-suspicious-ip').checked ? '1' : '0',
+      auto_mark_absences: (document.getElementById('rule-auto-mark-absences') && !document.getElementById('rule-auto-mark-absences').checked) ? '0' : '1',
       enable_salary_deductions: document.getElementById('rule-enable-deductions').checked ? '1' : '0',
       deduction_absence_rate: document.getElementById('rule-absence-rate').value || '100',
       deduction_half_day_rate: document.getElementById('rule-half-day-rate').value || '50',
@@ -8747,6 +8771,359 @@ const ManagerUI = {
       } else {
         showToast(err.message, 'danger');
       }
+    }
+  },
+
+  // ========================================================
+  // WORK FROM HOME (العمل من المنزل - شغل من البيت)
+  // ========================================================
+  wfhEnabled: false,
+  wfhSchedules: [],
+  wfhDraftRows: [],
+  wfhToday: '',
+
+  async renderWorkFromHomeSection() {
+    const container = document.getElementById('manager-content');
+    if (!container) return;
+
+    container.innerHTML = `
+      <div class="space-y-6 w-full">
+        <div>
+          <h2 class="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <i data-lucide="home" class="w-5 h-5 text-indigo-500"></i> إدارة العمل من المنزل (شغل من البيت)
+          </h2>
+          <p class="text-xs text-slate-500 mt-0.5">تفعيل ميزة العمل من المنزل وتحديد الموظفين والأيام المسموح لهم بالعمل عن بُعد</p>
+        </div>
+
+        <div id="wfh-main-container" class="space-y-6">
+          <div class="p-8 text-center text-slate-400 text-xs">جاري تحميل إعدادات العمل من المنزل...</div>
+        </div>
+      </div>
+    `;
+    if (window.lucide) lucide.createIcons();
+
+    try {
+      const [wfhRes, empRes] = await Promise.all([
+        API.getWorkFromHome(),
+        (this.employeesList && this.employeesList.length > 0) ? Promise.resolve({ employees: this.employeesList }) : API.getEmployees()
+      ]);
+
+      this.wfhEnabled = !!wfhRes.enabled;
+      this.wfhSchedules = wfhRes.schedules || [];
+      this.wfhToday = wfhRes.today || new Date().toISOString().split('T')[0];
+      this.employeesList = (empRes.employees || []).filter(e => e.role === 'employee' && e.is_active !== 0);
+
+      if (!Array.isArray(this.wfhDraftRows) || this.wfhDraftRows.length === 0) {
+        this.wfhDraftRows = [{ employee_id: '', work_date: this.wfhToday, notes: '' }];
+      }
+
+      this.renderWorkFromHomeBody();
+    } catch (err) {
+      const main = document.getElementById('wfh-main-container');
+      if (main) {
+        main.innerHTML = `<div class="p-6 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 text-xs font-bold text-center">${err.message || 'فشل في تحميل البيانات'}</div>`;
+      }
+    }
+  },
+
+  renderWorkFromHomeBody() {
+    const main = document.getElementById('wfh-main-container');
+    if (!main) return;
+
+    main.innerHTML = `
+      <!-- Enable / Disable Toggle Card -->
+      <div class="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-start gap-3">
+          <div class="w-11 h-11 rounded-2xl ${this.wfhEnabled ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-400'} flex items-center justify-center flex-shrink-0">
+            <i data-lucide="home" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+              <span>نظام العمل من المنزل</span>
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${this.wfhEnabled ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}">
+                ${this.wfhEnabled ? 'مفعّل' : 'متوقف'}
+              </span>
+            </h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+              عند التفعيل، يتمكن المدير من تحديد أيام معينة لموظفين محددين للعمل من المنزل دون اشتراط التواجد داخل نطاق موقع الشركة.
+            </p>
+          </div>
+        </div>
+
+        <label class="inline-flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 cursor-pointer flex-shrink-0">
+          <input type="checkbox" id="wfh-feature-toggle" ${this.wfhEnabled ? 'checked' : ''} onchange="ManagerUI.toggleWorkFromHomeFeature(this.checked)"
+            class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500" />
+          <span class="text-xs font-extrabold text-slate-800 dark:text-slate-200">
+            ${this.wfhEnabled ? 'إيقاف الميزة' : 'تفعيل الميزة'}
+          </span>
+        </label>
+      </div>
+
+      ${!this.wfhEnabled ? `
+        <div class="bg-slate-50 dark:bg-slate-900/60 rounded-3xl p-8 border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-3 text-xs">
+          <div class="w-14 h-14 rounded-2xl bg-slate-200/70 dark:bg-slate-800 text-slate-400 mx-auto flex items-center justify-center">
+            <i data-lucide="lock" class="w-7 h-7"></i>
+          </div>
+          <h4 class="font-bold text-sm text-slate-700 dark:text-slate-200">العمل من المنزل متوقف حالياً</h4>
+          <p class="text-slate-500 max-w-md mx-auto">
+            فعّل الميزة من المفتاح بالأعلى إذا كنت تريد تحديد موظفين وأيام للعمل من المنزل.
+          </p>
+        </div>
+      ` : `
+        <!-- Dynamic Schedule Builder Card -->
+        <form onsubmit="ManagerUI.saveWfhDraftEntries(event)" class="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 shadow-sm border border-slate-200 dark:border-slate-800 space-y-4 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div>
+              <h3 class="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                <i data-lucide="calendar-plus" class="w-4 h-4 text-indigo-500"></i> تحديد أيام العمل من المنزل
+              </h3>
+              <p class="text-[11px] text-slate-500 mt-0.5">اختر اسم الموظف والتاريخ وسيظهر اسم اليوم تلقائياً، ويمكنك إضافة أكثر من يوم بالضغط على "إضافة يوم"</p>
+            </div>
+
+            <button type="button" onclick="ManagerUI.addWfhDraftRow()"
+              class="px-4 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 font-bold text-xs flex items-center gap-1.5 border border-indigo-200 dark:border-indigo-800 transition-all">
+              <i data-lucide="plus-circle" class="w-4 h-4"></i>
+              <span>إضافة يوم</span>
+            </button>
+          </div>
+
+          <div id="wfh-draft-rows-container" class="space-y-3"></div>
+
+          <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">
+            <button type="submit" id="wfh-save-btn"
+              class="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md shadow-indigo-500/20 flex items-center gap-2 transition-all">
+              <i data-lucide="save" class="w-4 h-4"></i>
+              <span>حفظ أيام العمل من المنزل</span>
+            </button>
+          </div>
+        </form>
+
+        <!-- Saved WFH Schedules Table -->
+        <div class="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 shadow-sm border border-slate-200 dark:border-slate-800 space-y-4 text-xs">
+          <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+            <h3 class="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+              <i data-lucide="calendar-days" class="w-4 h-4 text-emerald-500"></i> الأيام المجدولة للعمل من المنزل (${this.wfhSchedules.length})
+            </h3>
+          </div>
+          <div id="wfh-scheduled-list-container"></div>
+        </div>
+      `}
+    `;
+
+    if (this.wfhEnabled) {
+      this.renderWfhDraftRows();
+      this.renderWfhScheduledList();
+    }
+    if (window.lucide) lucide.createIcons();
+  },
+
+  async toggleWorkFromHomeFeature(checked) {
+    try {
+      const res = await API.toggleWorkFromHome(checked);
+      this.wfhEnabled = !!res.enabled;
+      showToast(res.message || (this.wfhEnabled ? 'تم تفعيل العمل من المنزل' : 'تم إيقاف العمل من المنزل'), 'success');
+      if (this.wfhEnabled && (!Array.isArray(this.wfhDraftRows) || this.wfhDraftRows.length === 0)) {
+        this.wfhDraftRows = [{ employee_id: '', work_date: this.wfhToday || new Date().toISOString().split('T')[0], notes: '' }];
+      }
+      this.renderWorkFromHomeBody();
+    } catch (err) {
+      showToast(err.message || 'فشل في تغيير الحالة', 'danger');
+      const toggle = document.getElementById('wfh-feature-toggle');
+      if (toggle) toggle.checked = this.wfhEnabled;
+    }
+  },
+
+  renderWfhDraftRows() {
+    const container = document.getElementById('wfh-draft-rows-container');
+    if (!container) return;
+
+    const employees = this.employeesList || [];
+    container.innerHTML = this.wfhDraftRows.map((row, idx) => {
+      const formattedDay = formatArabicDateWithWeekday(row.work_date);
+      const safeNotes = (row.notes || '').replace(/"/g, '&quot;');
+      return `
+        <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div class="md:col-span-4">
+            <label class="block text-slate-600 dark:text-slate-300 font-bold mb-1">اسم الموظف *</label>
+            <select required onchange="ManagerUI.updateWfhDraftField(${idx}, 'employee_id', this.value)"
+              class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-xs text-slate-800 dark:text-white">
+              <option value="">— اختر الموظف —</option>
+              ${employees.map(emp => `
+                <option value="${emp.id}" ${String(row.employee_id) === String(emp.id) ? 'selected' : ''}>${emp.full_name} (${emp.employee_code || ''})</option>
+              `).join('')}
+            </select>
+          </div>
+
+          <div class="md:col-span-5">
+            <label class="block text-slate-600 dark:text-slate-300 font-bold mb-1">تاريخ العمل من المنزل *</label>
+            <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <input type="date" required value="${row.work_date || ''}"
+                oninput="ManagerUI.updateWfhDraftField(${idx}, 'work_date', this.value, ${idx})"
+                onchange="ManagerUI.updateWfhDraftField(${idx}, 'work_date', this.value, ${idx})"
+                class="w-full sm:w-44 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono font-bold text-xs text-slate-800 dark:text-white" />
+              <span id="wfh-day-label-${idx}"
+                class="px-3 py-2 rounded-xl bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 font-bold text-xs whitespace-nowrap flex-1 text-center">
+                ${formattedDay || 'اختر التاريخ'}
+              </span>
+            </div>
+          </div>
+
+          <div class="md:col-span-2">
+            <label class="block text-slate-600 dark:text-slate-300 font-bold mb-1">ملاحظة (اختياري)</label>
+            <input type="text" value="${safeNotes}" placeholder="مثال: تكليف مهام"
+              oninput="ManagerUI.updateWfhDraftField(${idx}, 'notes', this.value)"
+              class="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-white" />
+          </div>
+
+          <div class="md:col-span-1 flex justify-end">
+            ${this.wfhDraftRows.length > 1 ? `
+              <button type="button" onclick="ManagerUI.removeWfhDraftRow(${idx})"
+                class="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-500 border border-rose-200 dark:border-rose-800 transition-colors" title="حذف هذا اليوم">
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </button>
+            ` : `
+              <span class="px-2.5 py-2 rounded-xl bg-slate-200/60 dark:bg-slate-700/60 text-slate-500 font-mono font-bold text-[11px]">#${idx + 1}</span>
+            `}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    if (window.lucide) lucide.createIcons();
+  },
+
+  addWfhDraftRow() {
+    if (!Array.isArray(this.wfhDraftRows)) this.wfhDraftRows = [];
+    this.wfhDraftRows.push({
+      employee_id: '',
+      work_date: this.wfhToday || new Date().toISOString().split('T')[0],
+      notes: ''
+    });
+    this.renderWfhDraftRows();
+  },
+
+  removeWfhDraftRow(idx) {
+    if (!Array.isArray(this.wfhDraftRows) || this.wfhDraftRows.length <= 1) return;
+    this.wfhDraftRows.splice(idx, 1);
+    this.renderWfhDraftRows();
+  },
+
+  updateWfhDraftField(idx, field, value) {
+    if (!this.wfhDraftRows[idx]) return;
+    this.wfhDraftRows[idx][field] = value;
+    if (field === 'work_date') {
+      const lbl = document.getElementById(`wfh-day-label-${idx}`);
+      if (lbl) {
+        lbl.textContent = formatArabicDateWithWeekday(value) || 'اختر التاريخ';
+      }
+    }
+  },
+
+  async saveWfhDraftEntries(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const rows = (this.wfhDraftRows || []).map(r => ({
+      employee_id: r.employee_id ? parseInt(r.employee_id, 10) : null,
+      work_date: (r.work_date || '').trim(),
+      notes: (r.notes || '').trim() || null
+    }));
+
+    for (let i = 0; i < rows.length; i++) {
+      if (!rows[i].employee_id || !rows[i].work_date) {
+        showToast(`يرجى اختيار الموظف والتاريخ في السطر رقم (${i + 1})`, 'warning');
+        return;
+      }
+    }
+
+    const btn = document.getElementById('wfh-save-btn');
+    if (btn) btn.disabled = true;
+
+    try {
+      const res = await API.saveWorkFromHomeEntries(rows);
+      showToast(res.message || 'تم حفظ أيام العمل من المنزل بنجاح', 'success');
+      const refreshRes = await API.getWorkFromHome();
+      this.wfhSchedules = refreshRes.schedules || [];
+      this.wfhToday = refreshRes.today || this.wfhToday;
+      this.wfhDraftRows = [{ employee_id: '', work_date: this.wfhToday, notes: '' }];
+      this.renderWorkFromHomeBody();
+    } catch (err) {
+      showToast(err.message || 'فشل في حفظ أيام العمل من المنزل', 'danger');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  renderWfhScheduledList() {
+    const container = document.getElementById('wfh-scheduled-list-container');
+    if (!container) return;
+
+    if (!this.wfhSchedules || this.wfhSchedules.length === 0) {
+      container.innerHTML = `<div class="p-6 text-center text-slate-400">لا توجد أيام عمل من المنزل مجدولة حالياً.</div>`;
+      return;
+    }
+
+    const today = this.wfhToday || new Date().toISOString().split('T')[0];
+    container.innerHTML = `
+      <div class="overflow-x-auto">
+        <table class="w-full text-right text-xs min-w-[620px]">
+          <thead class="bg-slate-50 dark:bg-slate-800/60 text-slate-500 font-bold border-b border-slate-100 dark:border-slate-800">
+            <tr>
+              <th class="py-3 px-4">الموظف</th>
+              <th class="py-3 px-4">التاريخ واليوم</th>
+              <th class="py-3 px-4">ملاحظات</th>
+              <th class="py-3 px-4 text-center">الحالة</th>
+              <th class="py-3 px-4 text-center">إجراء</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+            ${this.wfhSchedules.map(item => {
+              const statusBadge = item.work_date === today
+                ? '<span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 font-bold text-[11px]">اليوم</span>'
+                : (item.work_date > today
+                  ? '<span class="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 font-bold text-[11px]">قادم</span>'
+                  : '<span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 font-bold text-[11px]">منتهي</span>');
+              return `
+                <tr class="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
+                  <td class="py-3 px-4">
+                    <div class="flex items-center gap-2.5">
+                      <img src="${item.profile_photo || '/uploads/avatar.svg'}" onerror="this.src='/uploads/avatar.svg'" class="w-8 h-8 rounded-xl object-cover bg-slate-200" />
+                      <div>
+                        <strong class="font-bold text-slate-800 dark:text-white block">${item.full_name}</strong>
+                        <span class="text-[10px] text-slate-400 font-mono">${item.employee_code || '-'}</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td class="py-3 px-4 font-bold text-indigo-700 dark:text-indigo-300">
+                    ${formatArabicDateWithWeekday(item.work_date)}
+                  </td>
+                  <td class="py-3 px-4 text-slate-600 dark:text-slate-300">
+                    ${item.notes || '—'}
+                  </td>
+                  <td class="py-3 px-4 text-center">${statusBadge}</td>
+                  <td class="py-3 px-4 text-center">
+                    <button type="button" onclick="ManagerUI.deleteWfhSchedule(${item.id})"
+                      class="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-600 dark:text-rose-400 font-bold text-[11px] inline-flex items-center gap-1 transition-all">
+                      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> حذف
+                    </button>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    if (window.lucide) lucide.createIcons();
+  },
+
+  async deleteWfhSchedule(id) {
+    try {
+      const res = await API.deleteWorkFromHomeEntry(id);
+      showToast(res.message || 'تم حذف السجل بنجاح', 'info');
+      this.wfhSchedules = (this.wfhSchedules || []).filter(s => s.id !== id);
+      this.renderWfhScheduledList();
+      this.renderWorkFromHomeBody();
+    } catch (err) {
+      showToast(err.message || 'فشل في حذف السجل', 'danger');
     }
   }
 };

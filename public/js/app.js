@@ -846,6 +846,17 @@ const App = {
   closePackagesModal() {
     const modal = document.getElementById('packages-modal');
     if (modal) modal.classList.add('hidden');
+  },
+
+  togglePasswordVisibility(inputId, btnEl) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    if (btnEl) {
+      btnEl.innerHTML = `<i data-lucide="${show ? 'eye-off' : 'eye'}" class="w-4 h-4"></i>`;
+      if (window.lucide) lucide.createIcons();
+    }
   }
 };
 

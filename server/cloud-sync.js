@@ -92,7 +92,8 @@ const SYNC_TABLES = [
   'support_tickets',
   'branch_requests',
   'face_reset_requests',
-  'company_backups'
+  'company_backups',
+  'work_from_home_schedules'
 ];
 
 let initialLoadDone = false;

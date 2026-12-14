@@ -347,6 +347,23 @@ const API = {
     return this.request('/settings/shifts', { method: 'POST', body: data });
   },
 
+  // Work From Home (العمل من المنزل)
+  getWorkFromHome() {
+    return this.request('/wfh');
+  },
+
+  toggleWorkFromHome(enabled) {
+    return this.request('/wfh/toggle', { method: 'PUT', body: { enabled } });
+  },
+
+  saveWorkFromHomeEntries(entries) {
+    return this.request('/wfh', { method: 'POST', body: { entries } });
+  },
+
+  deleteWorkFromHomeEntry(id) {
+    return this.request(`/wfh/${id}`, { method: 'DELETE' });
+  },
+
   updateCompanySettings(data) {
     return this.request('/settings/company', { method: 'PUT', body: data });
   },
@@ -1002,6 +1019,15 @@ function formatMinutesArabic(totalMinutes) {
   }
 
   return `${hoursText} و ${minsText}`;
+}
+
+// Format YYYY-MM-DD as "DD / MM / YYYY , اسم اليوم"
+function formatArabicDateWithWeekday(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return '';
+  const [y, m, d] = dateStr.split('-');
+  const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  const dayName = days[new Date(dateStr + 'T12:00:00').getDay()] || '';
+  return `${d} / ${m} / ${y} , ${dayName}`;
 }
 
 // Status Badge Generator Helper

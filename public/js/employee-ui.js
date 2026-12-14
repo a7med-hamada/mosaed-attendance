@@ -138,6 +138,8 @@ const EmployeeUI = {
       this.assignedShiftId = res.assigned_shift_id || null;
       this.isOffDay = !!res.is_off_day;
       this.offDayReason = res.off_day_reason || null;
+      this.isWorkFromHome = !!res.is_work_from_home;
+      this.wfhNotes = res.wfh_notes || null;
       if (this.activeTab === 'attendance') {
         this.renderAttendanceTab();
       }
@@ -357,6 +359,34 @@ const EmployeeUI = {
     if (!statusContainer) return;
 
     if (errorMsg || !currentEmpPosition) {
+      if (this.isWorkFromHome) {
+        statusContainer.innerHTML = `
+          <div class="p-4 sm:p-5 rounded-3xl bg-purple-500/10 border-2 border-purple-500/30 text-purple-900 dark:text-purple-200 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-2xl bg-purple-500/20 text-purple-600 dark:text-purple-300 flex items-center justify-center flex-shrink-0">
+                  <i data-lucide="home" class="w-5 h-5"></i>
+                </div>
+                <div>
+                  <h4 class="font-extrabold text-sm">🏠 وضع العمل من المنزل مفعّل لك اليوم</h4>
+                  <p class="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                    مسموح لك بتسجيل الحضور والانصراف عن بُعد بدون التواجد في مقر الشركة.
+                  </p>
+                </div>
+              </div>
+              <button type="button" onclick="EmployeeUI.requestGeolocation()" class="px-3 py-1.5 rounded-xl bg-white/70 dark:bg-slate-800 text-xs font-bold text-purple-700 dark:text-purple-300 flex items-center gap-1">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> تحديث GPS
+              </button>
+            </div>
+          </div>
+        `;
+        const canCheckIn = this.scheduleMode !== 'shifts' || !!this.selectedShiftId;
+        if (checkInBtn) checkInBtn.disabled = !canCheckIn;
+        if (checkOutBtn) checkOutBtn.disabled = false;
+        if (window.lucide) lucide.createIcons();
+        return;
+      }
+
       statusContainer.innerHTML = `
         <div class="p-4 sm:p-5 rounded-3xl bg-amber-500/10 border-2 border-amber-500/30 text-amber-950 dark:text-amber-200 space-y-3">
           <div class="flex items-start gap-3">
@@ -411,8 +441,23 @@ const EmployeeUI = {
 
     const accuracyWarning = currentEmpPosition.accuracy > 150;
 
-    if (isInside) {
-      statusContainer.innerHTML = `
+    if (isInside || this.isWorkFromHome) {
+      if (this.isWorkFromHome && !isInside) {
+        statusContainer.innerHTML = `
+          <div class="p-4 rounded-2xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-purple-500 live-indicator"></span>
+                <span class="font-bold text-sm">🏠 عمل من المنزل — مسموح بتسجيل الحضور من موقعك الحالي</span>
+              </div>
+              <button onclick="EmployeeUI.requestGeolocation()" class="text-xs text-slate-500 hover:text-purple-600 dark:hover:text-purple-300 flex items-center gap-1">
+                <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i> تحديث
+              </button>
+            </div>
+          </div>
+        `;
+      } else {
+        statusContainer.innerHTML = `
         <div class="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
@@ -441,6 +486,7 @@ const EmployeeUI = {
           ` : ''}
         </div>
       `;
+      }
       const canCheckIn = this.scheduleMode !== 'shifts' || !!this.selectedShiftId;
       if (checkInBtn) checkInBtn.disabled = !canCheckIn;
       if (checkOutBtn) checkOutBtn.disabled = false;
@@ -557,6 +603,40 @@ const EmployeeUI = {
             </div>
             <p class="text-xs mt-1 text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
               اليوم غير مسجل كعمل إلزامي، ولن يُحتسب عليك أي غياب أو تأخير. إذا كان لديك عمل إضافي بتكليف من الإدارة يمكنك تسجيل الحضور.
+            </p>
+          </div>
+        </div>
+        ` : ''}
+
+        ${this.isWorkFromHome ? `
+        <!-- Work From Home Notice Banner -->
+        <div class="p-4 sm:p-5 rounded-3xl bg-purple-500/10 dark:bg-purple-500/15 border-2 border-purple-500/30 text-purple-950 dark:text-purple-200 flex items-start gap-3.5 shadow-sm text-right">
+          <div class="w-10 h-10 rounded-2xl bg-purple-500/20 text-purple-600 dark:text-purple-300 flex items-center justify-center flex-shrink-0 mt-0.5">
+            <i data-lucide="home" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h4 class="font-extrabold text-sm text-purple-900 dark:text-purple-100">
+              🏠 أنت مكلّف بالعمل من المنزل اليوم
+            </h4>
+            <p class="text-xs mt-1 text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
+              تمت الموافقة من الإدارة على عملك من المنزل اليوم؛ يمكنك تسجيل الحضور والانصراف مباشرة دون الحاجة للتواجد داخل مقر العمل.${this.wfhNotes ? ` (${this.wfhNotes})` : ''}
+            </p>
+          </div>
+        </div>
+        ` : ''}
+
+        ${todayRecord && todayRecord.status === 'On Leave' && !todayRecord.check_in_time ? `
+        <!-- Approved Leave Notice Banner -->
+        <div class="p-4 sm:p-5 rounded-3xl bg-blue-500/10 dark:bg-blue-500/15 border-2 border-blue-500/30 text-blue-950 dark:text-blue-200 flex items-start gap-3.5 shadow-sm text-right">
+          <div class="w-10 h-10 rounded-2xl bg-blue-500/20 text-blue-600 dark:text-blue-300 flex items-center justify-center flex-shrink-0 mt-0.5">
+            <i data-lucide="calendar-check" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h4 class="font-extrabold text-sm text-blue-900 dark:text-blue-100">
+              🌴 لديك إجازة / إذن غياب معتمد اليوم
+            </h4>
+            <p class="text-xs mt-1 text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
+              ${todayRecord.notes || 'تم اعتماد غيابك بعذر رسمي من الإدارة ولن يتم احتساب غياب عليك اليوم.'}
             </p>
           </div>
         </div>
@@ -1017,7 +1097,7 @@ const EmployeeUI = {
   },
 
   async submitCheckOutWithoutPhoto() {
-    if (!currentEmpPosition) {
+    if (!currentEmpPosition && !this.isWorkFromHome) {
       showToast('يرجى تمكين إذن الـ GPS لتسجيل الانصراف', 'danger');
       return;
     }
@@ -1025,9 +1105,9 @@ const EmployeeUI = {
     try {
       showToast('جاري تسجيل الانصراف...', 'info');
       const res = await API.checkOut(
-        currentEmpPosition.latitude,
-        currentEmpPosition.longitude,
-        currentEmpPosition.accuracy,
+        currentEmpPosition ? currentEmpPosition.latitude : null,
+        currentEmpPosition ? currentEmpPosition.longitude : null,
+        currentEmpPosition ? currentEmpPosition.accuracy : null,
         null
       );
       showToast(res.message, 'success');
@@ -1392,7 +1472,7 @@ const EmployeeUI = {
       showToast('يرجى التقاط الصورة أولاً', 'danger');
       return;
     }
-    if (!currentEmpPosition) {
+    if (!currentEmpPosition && !this.isWorkFromHome) {
       showToast('إحداثيات الـ GPS مطلوبة للتحقق من موقع العمل', 'danger');
       return;
     }
@@ -1404,11 +1484,14 @@ const EmployeeUI = {
     }
 
     try {
+      const lat = currentEmpPosition ? currentEmpPosition.latitude : null;
+      const lng = currentEmpPosition ? currentEmpPosition.longitude : null;
+      const acc = currentEmpPosition ? currentEmpPosition.accuracy : null;
       if (activeCheckAction === 'check-in') {
         const res = await API.checkIn(
-          currentEmpPosition.latitude,
-          currentEmpPosition.longitude,
-          currentEmpPosition.accuracy,
+          lat,
+          lng,
+          acc,
           capturedPhotoData,
           this.selectedShiftId || null,
           this.currentAttendanceDescriptor || null
@@ -1416,9 +1499,9 @@ const EmployeeUI = {
         showToast(res.message, 'success');
       } else {
         const res = await API.checkOut(
-          currentEmpPosition.latitude,
-          currentEmpPosition.longitude,
-          currentEmpPosition.accuracy,
+          lat,
+          lng,
+          acc,
           capturedPhotoData,
           this.currentAttendanceDescriptor || null
         );
@@ -3071,7 +3154,7 @@ const EmployeeUI = {
         if (perms.length === 0) {
           permsListEl.innerHTML = `<div class="p-8 text-center text-xs text-slate-400">لا توجد طلبات أذونات مسجلة بعد.</div>`;
         } else {
-          const permTypes = { late_arrival: 'إذن تأخير صباحي بعذر', early_departure: 'إذن انصراف مبكر', during_day: 'إذن خروج وعودة أثناء الدوام' };
+          const permTypes = { late_arrival: 'إذن تأخير صباحي بعذر', early_departure: 'إذن انصراف مبكر', during_day: 'إذن خروج وعودة أثناء الدوام', absence: 'إذن غياب يوم كامل بعذر', full_day: 'إذن غياب يوم كامل بعذر' };
           const statusBadges = {
             pending: '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">قيد المراجعة</span>',
             approved: '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">معتمد</span>',
@@ -3271,10 +3354,11 @@ const EmployeeUI = {
           <form onsubmit="EmployeeUI.submitPermissionRequest(event)" class="space-y-3.5">
             <div>
               <label class="font-bold text-slate-700 dark:text-slate-300 block mb-1">نوع الإذن:</label>
-              <select id="perm-type-select" required class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold focus:ring-2 focus:ring-indigo-500">
+              <select id="perm-type-select" required onchange="EmployeeUI.togglePermissionTimeFields()" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold focus:ring-2 focus:ring-indigo-500">
                 <option value="late_arrival">إذن تأخير صباحي بعذر</option>
                 <option value="early_departure">إذن انصراف مبكر</option>
                 <option value="during_day">إذن خروج وعودة أثناء الدوام</option>
+                <option value="absence">إذن غياب يوم كامل بعذر</option>
               </select>
             </div>
 
@@ -3284,7 +3368,7 @@ const EmployeeUI = {
                 class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-xs" />
             </div>
 
-            <div class="grid grid-cols-2 gap-3">
+            <div id="perm-time-fields-row" class="grid grid-cols-2 gap-3">
               <div>
                 <label class="font-bold text-slate-700 dark:text-slate-300 block mb-1">من الساعة:</label>
                 <input type="time" id="perm-start-time" required value="09:00"
@@ -3323,6 +3407,27 @@ const EmployeeUI = {
       </div>
     `;
     if (window.lucide) lucide.createIcons();
+  },
+
+  togglePermissionTimeFields() {
+    const typeEl = document.getElementById('perm-type-select');
+    const row = document.getElementById('perm-time-fields-row');
+    const s = document.getElementById('perm-start-time');
+    const e = document.getElementById('perm-end-time');
+    const badge = document.getElementById('perm-hours-calc-badge');
+    if (!typeEl || !row) return;
+    const isAbsence = typeEl.value === 'absence';
+    if (isAbsence) {
+      row.classList.add('hidden');
+      if (s) s.value = '00:00';
+      if (e) e.value = '23:59';
+      if (badge) badge.textContent = 'يوم كامل بعذر';
+    } else {
+      row.classList.remove('hidden');
+      if (s && s.value === '00:00') s.value = '09:00';
+      if (e && e.value === '23:59') e.value = '11:00';
+      this.updatePermHoursCalc();
+    }
   },
 
   updatePermHoursCalc() {

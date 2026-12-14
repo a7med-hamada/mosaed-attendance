@@ -310,21 +310,24 @@ leavesRouter.put('/:id/review', authenticateToken, requireManager, (req, res) =>
       WHERE id = ?
     `).run(status, req.user.id, reviewedAt, review_notes ? review_notes.trim() : null, leaveId);
 
-    // If approved, mark attendance records during the leave window as 'On Leave'
+    // If approved, mark attendance records across the entire leave window as 'On Leave'
     if (status === 'approved') {
+      const leaveLabel = (leave.leave_type === 'mission' || leave.leave_type === 'business_mission')
+        ? 'مأمورية عمل رسمية'
+        : (leave.leave_type === 'sick' ? 'إجازة مرضية معتمدة' :
+           leave.leave_type === 'annual' ? 'إجازة سنوية معتمدة' :
+           leave.leave_type === 'casual' ? 'إجازة عارضة معتمدة' : 'إجازة معتمدة');
+
+      db.prepare(`
+        UPDATE attendance_records
+        SET status = 'On Leave', estimated_deduction = 0, verification_status = 'approved_leave', notes = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE employee_id = ? AND date BETWEEN ? AND ? AND check_in_time IS NULL
+      `).run(leaveLabel, leave.employee_id, leave.start_date, leave.end_date);
+
       const today = getTodayString();
       if (today >= leave.start_date && today <= leave.end_date) {
         const existingAtt = db.prepare('SELECT id FROM attendance_records WHERE employee_id = ? AND date = ?').get(leave.employee_id, today);
-        const leaveLabel = leave.leave_type === 'sick' ? 'إجازة مرضية معتمدة' :
-                           leave.leave_type === 'annual' ? 'إجازة سنوية معتمدة' :
-                           leave.leave_type === 'casual' ? 'إجازة عارضة معتمدة' : 'إجازة معتمدة';
-        if (existingAtt) {
-          db.prepare(`
-            UPDATE attendance_records
-            SET status = 'On Leave', estimated_deduction = 0, notes = ?
-            WHERE id = ?
-          `).run(leaveLabel, existingAtt.id);
-        } else {
+        if (!existingAtt) {
           db.prepare(`
             INSERT INTO attendance_records (
               employee_id, date, status, scheduled_start, scheduled_end,
@@ -479,12 +482,15 @@ permissionsRouter.post('/', authenticateToken, (req, res) => {
   try {
     const employeeId = req.user.id;
     const { date, permission_type, start_time, end_time, reason } = req.body;
+    const isFullDayAbsence = permission_type === 'absence' || permission_type === 'full_day';
+    const effStartTime = start_time || (isFullDayAbsence ? '00:00' : '');
+    const effEndTime = end_time || (isFullDayAbsence ? '23:59' : '');
 
-    if (!date || !permission_type || !start_time || !end_time || !reason) {
+    if (!date || !permission_type || !effStartTime || !effEndTime || !reason) {
       return res.status(400).json({ success: false, error: 'جميع حقول طلب الإذن إلزامية' });
     }
 
-    const hoursCount = calculateHoursCount(start_time, end_time);
+    const hoursCount = isFullDayAbsence ? 8.0 : calculateHoursCount(effStartTime, effEndTime);
 
     const stmt = db.prepare(`
       INSERT INTO permission_requests (
@@ -496,8 +502,8 @@ permissionsRouter.post('/', authenticateToken, (req, res) => {
       employeeId,
       date,
       permission_type,
-      start_time,
-      end_time,
+      effStartTime,
+      effEndTime,
       hoursCount,
       reason.trim()
     );
@@ -558,6 +564,25 @@ permissionsRouter.put('/:id/review', authenticateToken, requireManager, (req, re
         status = ?, reviewed_by = ?, reviewed_at = ?, review_notes = ?
       WHERE id = ?
     `).run(status, req.user.id, reviewedAt, review_notes ? review_notes.trim() : null, permId);
+
+    // If full-day absence permission is approved, excuse the day in attendance_records
+    if (status === 'approved' && (perm.permission_type === 'absence' || perm.permission_type === 'full_day')) {
+      const existingAtt = db.prepare('SELECT id, check_in_time FROM attendance_records WHERE employee_id = ? AND date = ?').get(perm.employee_id, perm.date);
+      if (existingAtt && !existingAtt.check_in_time) {
+        db.prepare(`
+          UPDATE attendance_records
+          SET status = 'On Leave', estimated_deduction = 0, verification_status = 'approved_leave', notes = 'إذن غياب معتمد', updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(existingAtt.id);
+      } else if (!existingAtt) {
+        db.prepare(`
+          INSERT INTO attendance_records (
+            employee_id, date, status, scheduled_start, scheduled_end,
+            worked_hours, estimated_deduction, verification_status, notes
+          ) VALUES (?, ?, 'On Leave', '09:00', '17:00', 0, 0, 'approved_leave', 'إذن غياب معتمد')
+        `).run(perm.employee_id, perm.date);
+      }
+    }
 
     const notifMsg = status === 'approved'
       ? `تمت الموافقة على طلب إذنك ليوم (${perm.date}) من قبل الإدارة ✅`

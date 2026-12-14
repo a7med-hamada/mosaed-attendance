@@ -562,7 +562,9 @@ try {
     { key: 'overtime_rate_minutes', value: '60', category: 'overtime', description: 'معدل دقائق العمل الإضافي لكل شريحة' },
     { key: 'overtime_rate_amount', value: '50', category: 'overtime', description: 'المبلغ المستحق لكل شريحة عمل إضافي' },
     { key: 'overtime_timing_mode', value: 'after_shift', category: 'overtime', description: 'وقت احتساب الإضافي: after_shift, before_shift, both' },
-    { key: 'overtime_min_minutes', value: '15', category: 'overtime', description: 'الحد الأدنى بالدقائق لبدء احتساب الإضافي' }
+    { key: 'overtime_min_minutes', value: '15', category: 'overtime', description: 'الحد الأدنى بالدقائق لبدء احتساب الإضافي' },
+    { key: 'auto_mark_absences', value: '1', category: 'attendance', description: 'التسجيل التلقائي للغياب عند عدم تسجيل الحضور' },
+    { key: 'work_from_home_enabled', value: '0', category: 'wfh', description: 'تفعيل نظام العمل من المنزل (شغل من البيت)' }
   ];
 
   const insertSettingStmt = db.prepare(`
@@ -626,6 +628,27 @@ try {
   `);
 } catch (backupTableErr) {
   console.error('Company backups table init error:', backupTableErr);
+}
+
+// Work From Home Schedules Table & Indexes
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS work_from_home_schedules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      manager_id INTEGER NOT NULL,
+      employee_id INTEGER NOT NULL,
+      work_date TEXT NOT NULL, -- YYYY-MM-DD
+      notes TEXT,
+      created_by INTEGER,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(employee_id, work_date),
+      FOREIGN KEY(employee_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_wfh_mgr_date ON work_from_home_schedules(manager_id, work_date);
+    CREATE INDEX IF NOT EXISTS idx_wfh_emp_date ON work_from_home_schedules(employee_id, work_date);
+  `);
+} catch (wfhTableErr) {
+  console.error('Work from home table init error:', wfhTableErr);
 }
 
 // Helper to log audit events

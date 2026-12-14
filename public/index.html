@@ -779,7 +779,12 @@
               <i data-lucide="lock" class="w-4 h-4"></i>
             </span>
             <input type="password" id="login-password" required placeholder="••••••••"
-              class="w-full pr-10 pl-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all" />
+              class="w-full pr-10 pl-11 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all" />
+            <button type="button" onclick="App.togglePasswordVisibility('login-password', this)"
+              aria-label="إظهار أو إخفاء كلمة المرور"
+              class="absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer">
+              <i data-lucide="eye" class="w-4 h-4"></i>
+            </button>
           </div>
         </div>
 
@@ -924,7 +929,12 @@
                 <i data-lucide="lock" class="w-4 h-4"></i>
               </span>
               <input type="password" id="reg-mgr-pass" required minlength="6" placeholder="••••••••"
-                class="w-full pr-10 pl-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all text-slate-900 dark:text-white" />
+                class="w-full pr-10 pl-11 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all text-slate-900 dark:text-white" />
+              <button type="button" onclick="App.togglePasswordVisibility('reg-mgr-pass', this)"
+                aria-label="إظهار أو إخفاء كلمة المرور"
+                class="absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer">
+                <i data-lucide="eye" class="w-4 h-4"></i>
+              </button>
             </div>
           </div>
 
@@ -938,7 +948,12 @@
                 <i data-lucide="lock" class="w-4 h-4"></i>
               </span>
               <input type="password" id="reg-mgr-confirm-pass" required minlength="8" placeholder="••••••••"
-                class="w-full pr-10 pl-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all text-slate-900 dark:text-white" />
+                class="w-full pr-10 pl-11 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all text-slate-900 dark:text-white" />
+              <button type="button" onclick="App.togglePasswordVisibility('reg-mgr-confirm-pass', this)"
+                aria-label="إظهار أو إخفاء تأكيد كلمة المرور"
+                class="absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer">
+                <i data-lucide="eye" class="w-4 h-4"></i>
+              </button>
             </div>
           </div>
         </div>

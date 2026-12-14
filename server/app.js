@@ -24,6 +24,7 @@ const whatsappModule = require('./whatsapp');
 const superAdminRouter = require('./super-admin');
 const branchesRouter = require('./branches');
 const supportModule = require('./support');
+const wfhModule = require('./wfh');
 const { cloudSyncMiddleware, loadFromCloud } = require('./cloud-sync');
 
 // Auto seed on boot
@@ -148,6 +149,7 @@ app.use('/api/whatsapp', whatsappModule.router);
 app.use('/api/branches', branchesRouter);
 app.use('/api/super-admin', superAdminRouter);
 app.use('/api/support', supportModule.router);
+app.use('/api/wfh', wfhModule.router);
 
 // Fallback to SPA index.html
 app.use((req, res) => {

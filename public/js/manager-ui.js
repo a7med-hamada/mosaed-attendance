@@ -3670,7 +3670,7 @@ const ManagerUI = {
             </button>
           </div>
 
-          <form onsubmit="event.preventDefault(); ManagerUI.saveEditedAttendance(${recordId});" class="space-y-4">
+          <form novalidate onsubmit="event.preventDefault(); ManagerUI.saveEditedAttendance(${recordId});" class="space-y-4">
             <!-- Shift Selector -->
             <div>
               <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -3688,20 +3688,20 @@ const ManagerUI = {
             </div>
 
             <!-- In / Out Times -->
-            <div class="grid grid-cols-2 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">وقت الحضور الفعلي</label>
-                <input type="time" id="edit-rec-checkin" value="${record.check_in_time || '09:00'}" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white" />
+                <input type="time" step="60" id="edit-rec-checkin" value="${record.check_in_time ? String(record.check_in_time).slice(0, 5) : '09:00'}" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white" />
               </div>
               <div>
-                <div class="flex items-center justify-between mb-1">
+                <div class="flex items-center justify-between mb-1 gap-2">
                   <label class="text-xs font-bold text-slate-700 dark:text-slate-300">وقت الانصراف الفعلي</label>
-                  <label class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 cursor-pointer">
+                  <label class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 cursor-pointer whitespace-nowrap">
                     <input type="checkbox" id="edit-rec-on-duty" onchange="ManagerUI.toggleEditOnDuty(this.checked)" ${!record.check_out_time ? 'checked' : ''} class="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-500" />
                     <span>على رأس العمل الآن</span>
                   </label>
                 </div>
-                <input type="time" id="edit-rec-checkout" value="${record.check_out_time || ''}" ${!record.check_out_time ? 'disabled' : ''} onchange="ManagerUI.handleEditCheckoutChange('${record.date}')" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white disabled:opacity-50" />
+                <input type="time" step="60" id="edit-rec-checkout" value="${record.check_out_time ? String(record.check_out_time).slice(0, 5) : ''}" ${!record.check_out_time ? 'disabled' : ''} onchange="ManagerUI.handleEditCheckoutChange('${record.date}')" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white disabled:opacity-50" />
                 <div id="edit-rec-checkout-hint" class="hidden mt-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                   <i data-lucide="info" class="w-3.5 h-3.5 flex-shrink-0"></i>
                   <span>موعد الانصراف لم يحن بعد، سيتم إدراج الموظف "على رأس العمل الآن" تلقائياً حتى حلول الموعد.</span>

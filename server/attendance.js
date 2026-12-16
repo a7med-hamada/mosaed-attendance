@@ -1,7 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { db, logAudit, createNotification, calculateHaversineDistance, uploadsDir, getTodayString, getCurrentTimeString, getCurrentMonthString } = require('./database');
+const { db, logAudit, createNotification, calculateHaversineDistance, uploadsDir, getTodayString, getCurrentTimeString, getCurrentMonthString, getCompanySettingsMapForManager } = require('./database');
 const { authenticateToken, requireManager, isManagedEmployee, isManagedResource } = require('./auth');
 const {
   sendWhatsAppMessage,
@@ -21,13 +21,10 @@ function timeToMinutes(timeStr) {
   return parts[0] * 60 + (parts[1] || 0);
 }
 
-// Helper to retrieve company settings map
-function getCompanySettingsMap() {
+// Helper to retrieve company settings map (scoped to managerId when provided)
+function getCompanySettingsMap(managerId = null) {
   try {
-    const settingsRows = db.prepare(`SELECT key, value FROM company_settings`).all();
-    const map = {};
-    settingsRows.forEach(r => { map[r.key] = r.value; });
-    return map;
+    return getCompanySettingsMapForManager(managerId || 1);
   } catch (err) {
     return {};
   }
@@ -307,7 +304,7 @@ function checkAndMarkAutoAbsences() {
 
             createNotification(emp.id, 'تسجيل غياب آلي', `تم تسجيل حالة غياب لك اليوم (${today}) لتجاوز موعد الحضور المحدد.`, 'danger');
             if (emp.role !== 'manager') {
-              createNotification(null, 'تسجيل غياب موظف', `تم تسجيل الموظف ${emp.full_name} كغائب اليوم آلياً.`, 'warning');
+              createNotification(emp.manager_id || 1, 'تسجيل غياب موظف', `تم تسجيل الموظف ${emp.full_name} كغائب اليوم آلياً.`, 'warning');
             }
           }
         } else if (wfhTodayEntry && existing.status === 'Absent' && !existing.check_in_time) {
@@ -443,6 +440,7 @@ function checkAndApplyAutoCheckouts() {
     // 2. Process PAST unclosed shifts (date < today)
     const openRecordsPast = db.prepare(`
       SELECT ar.id, ar.employee_id, ar.date, ar.check_in_time, ar.notes, ar.status,
+             COALESCE(ar.scheduled_start, s.start_time, '09:00') as scheduled_start,
              COALESCE(ar.scheduled_end, s.end_time, '17:00') as scheduled_end,
              u.full_name
       FROM attendance_records ar
@@ -502,27 +500,27 @@ router.post('/check-in', authenticateToken, async (req, res) => {
     const isManagerSelf = req.user.role === 'manager';
     const managerId = isManagerSelf ? req.user.id : (empUser ? (empUser.manager_id || 1) : 1);
 
-    // Get active workplace location & allowed radius for this manager
+    // Get active workplace location & allowed radius strictly for this manager
     let workplace = db.prepare(`SELECT * FROM workplaces WHERE manager_id = ? AND is_configured = 1 LIMIT 1`).get(managerId);
-    if (!workplace && (managerId === 1 || isManagerSelf)) {
+    if (!workplace && managerId === 1) {
       workplace = db.prepare(`SELECT * FROM workplaces WHERE id = 1 AND is_configured = 1 LIMIT 1`).get();
     }
-    if (!workplace) {
+    if (!workplace && managerId === 1) {
       workplace = db.prepare(`SELECT * FROM workplaces WHERE id = 1 LIMIT 1`).get();
     }
 
-    // Get employee schedule rules for this manager
+    // Get employee schedule rules strictly for this manager
     let userSchedule = null;
     if (empUser && empUser.schedule_id) {
-      userSchedule = db.prepare(`SELECT * FROM schedules WHERE id = ?`).get(empUser.schedule_id);
+      userSchedule = db.prepare(`SELECT * FROM schedules WHERE id = ? AND (manager_id = ? OR (? = 1 AND manager_id IS NULL))`).get(empUser.schedule_id, managerId, managerId);
     }
     if (!userSchedule) {
       userSchedule = db.prepare(`SELECT * FROM schedules WHERE manager_id = ? AND is_configured = 1 LIMIT 1`).get(managerId);
     }
-    if (!userSchedule && (managerId === 1 || isManagerSelf)) {
+    if (!userSchedule && managerId === 1) {
       userSchedule = db.prepare(`SELECT * FROM schedules WHERE id = 1 AND is_configured = 1 LIMIT 1`).get();
     }
-    if (!userSchedule) {
+    if (!userSchedule && managerId === 1) {
       userSchedule = db.prepare(`SELECT * FROM schedules WHERE id = 1 LIMIT 1`).get();
     }
 
@@ -630,7 +628,7 @@ router.post('/check-in', authenticateToken, async (req, res) => {
       );
 
       createNotification(
-        null,
+        managerId,
         'محاولة حضور خارج النطاق الجغرافي',
         `حاول الموظف ${req.user.full_name} تسجيل الحضور وهو على بعد ${distanceMeters} متر من مقر العمل (المسموح ${allowedRadius}م).`,
         'danger'
@@ -890,7 +888,7 @@ router.post('/check-in', authenticateToken, async (req, res) => {
     createNotification(employeeId, 'تم تسجيل حضورك بنجاح', `وقت الحضور: ${currentTime} - الحالة: ${status === 'On Time' ? 'في الموعد' : status === 'Late' ? 'متأخر' : 'نصف يوم'}`, status === 'On Time' ? 'success' : 'warning');
 
     if (status === 'Late' || status === 'Half Day') {
-      createNotification(null, `تسجيل حضور متأخر: ${req.user.full_name}`, `الموظف ${req.user.full_name} سجل حضوره في ${currentTime} (${status === 'Late' ? `متأخر ${lateMinutes} دقيقة` : 'نصف يوم'}).`, 'warning');
+      createNotification(managerId, `تسجيل حضور متأخر: ${req.user.full_name}`, `الموظف ${req.user.full_name} سجل حضوره في ${currentTime} (${status === 'Late' ? `متأخر ${lateMinutes} دقيقة` : 'نصف يوم'}).`, 'warning');
     }
 
     // Automatic WhatsApp notification if late
@@ -968,10 +966,10 @@ router.post('/check-out', authenticateToken, (req, res) => {
     const isManagerSelf = req.user.role === 'manager';
     const managerId = isManagerSelf ? req.user.id : (empUser ? (empUser.manager_id || 1) : 1);
     let workplace = db.prepare(`SELECT * FROM workplaces WHERE manager_id = ? AND is_configured = 1 LIMIT 1`).get(managerId);
-    if (!workplace && (managerId === 1 || isManagerSelf)) {
+    if (!workplace && managerId === 1) {
       workplace = db.prepare(`SELECT * FROM workplaces WHERE id = 1 AND is_configured = 1 LIMIT 1`).get();
     }
-    if (!workplace) {
+    if (!workplace && managerId === 1) {
       workplace = db.prepare(`SELECT * FROM workplaces WHERE id = 1 LIMIT 1`).get();
     }
 
@@ -1196,15 +1194,14 @@ router.get('/my-today', authenticateToken, (req, res) => {
 
     // Get employee's manager and assigned shift
     const empUser = db.prepare('SELECT manager_id, schedule_id, shift_id FROM users WHERE id = ?').get(req.user.id);
-    const managerId = req.user.role === 'manager' ? req.user.id : (empUser ? (empUser.manager_id || 1) : 1);
+    const managerId = req.user.role === 'manager' ? (req.user.manager_id || req.user.id) : (empUser ? (empUser.manager_id || 1) : 1);
 
     let workplace = db.prepare(`SELECT * FROM workplaces WHERE manager_id = ? AND is_configured = 1 LIMIT 1`).get(managerId);
     if (!workplace && managerId === 1) {
       workplace = db.prepare(`SELECT * FROM workplaces WHERE id = 1 AND is_configured = 1 LIMIT 1`).get();
     }
 
-    const settings = {};
-    db.prepare(`SELECT key, value FROM company_settings`).all().forEach(r => settings[r.key] = r.value);
+    const settings = getCompanySettingsMap(managerId);
 
     const scheduleMode = workplace ? (workplace.schedule_mode || 'normal') : 'normal';
     let shifts = [];
@@ -1302,7 +1299,12 @@ router.get('/my-today', authenticateToken, (req, res) => {
     const isWeekend = (weekendDaysStr !== 'none' && weekendDaysStr) ? weekendDaysStr.split(',').map(s => s.trim()).includes(dayOfWeek) : false;
     let holiday = null;
     try {
-      holiday = db.prepare(`SELECT name FROM holidays WHERE date = ? OR (is_recurring = 1 AND substr(date, 6) = ?) LIMIT 1`).get(today, today.slice(5));
+      holiday = db.prepare(`
+        SELECT name FROM holidays
+        WHERE (manager_id = ? OR (? = 1 AND manager_id IS NULL))
+          AND (date = ? OR (is_recurring = 1 AND substr(date, 6) = ?))
+        LIMIT 1
+      `).get(managerId, managerId, today, today.slice(5));
     } catch (_) {}
     const isOffDay = isWeekend || !!holiday;
     const offDayReason = holiday ? `عطلة رسمية: ${holiday.name}` : (isWeekend ? 'عطلة أسبوعية رسمية للمنشأة' : null);
@@ -1483,7 +1485,12 @@ router.get('/history', authenticateToken, (req, res) => {
     const { date_from, date_to, employee_id, department_id, status, verification_status, search } = req.query;
 
     const managerId = req.user.manager_id || req.user.id;
-    syncAbsencesForDateRange(date_from, date_to, isManager ? managerId : null);
+    let syncMgrId = managerId;
+    if (!isManager) {
+      const empOwner = db.prepare('SELECT manager_id FROM users WHERE id = ?').get(req.user.id);
+      syncMgrId = (empOwner && empOwner.manager_id) || managerId || 1;
+    }
+    syncAbsencesForDateRange(date_from, date_to, syncMgrId);
 
     let query = `
       SELECT
@@ -2416,7 +2423,7 @@ router.put('/face-reset-requests/:id/review', authenticateToken, requireManager,
     let notif = null;
     const candidateNotifId = notif_id || rawId;
     if (candidateNotifId) {
-      notif = db.prepare(`SELECT * FROM notifications WHERE id = ?`).get(candidateNotifId);
+      notif = db.prepare(`SELECT * FROM notifications WHERE id = ? AND user_id = ?`).get(candidateNotifId, req.user.id);
       if (notif && notif.related_id && !resetReq) {
         resetReq = db.prepare(`SELECT * FROM face_reset_requests WHERE id = ?`).get(notif.related_id);
       }
@@ -2453,12 +2460,7 @@ router.put('/face-reset-requests/:id/review', authenticateToken, requireManager,
     }
 
     if (!targetEmployeeId) {
-      const anyEmp = db.prepare("SELECT id, full_name FROM users WHERE role = 'employee' AND (manager_id = ? OR (manager_id IS NULL AND ? = 1)) AND face_descriptor IS NOT NULL LIMIT 1").get(managerId, managerId)
-        || db.prepare("SELECT id, full_name FROM users WHERE role = 'employee' AND (manager_id = ? OR (manager_id IS NULL AND ? = 1)) LIMIT 1").get(managerId, managerId);
-      if (anyEmp) {
-        targetEmployeeId = anyEmp.id;
-        targetEmployeeName = anyEmp.full_name;
-      }
+      return res.status(404).json({ success: false, error: 'تعذر تحديد طلب أو موظف إعادة تعيين البصمة' });
     }
 
     if (targetEmployeeId && !isManagedEmployee(managerId, targetEmployeeId)) {

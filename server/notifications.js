@@ -7,22 +7,8 @@ const router = express.Router();
 // GET /api/notifications
 router.get('/', authenticateToken, (req, res) => {
   try {
-    const isManager = req.user.role === 'manager';
-    let query = `SELECT * FROM notifications WHERE `;
-    const params = [];
-
-    if (isManager) {
-      // Manager sees system notifications (user_id IS NULL) or specifically for them
-      query += `(user_id IS NULL OR user_id = ?)`;
-      params.push(req.user.id);
-    } else {
-      query += `user_id = ?`;
-      params.push(req.user.id);
-    }
-
-    query += ` ORDER BY created_at DESC LIMIT 50`;
-
-    const notifications = db.prepare(query).all(...params);
+    const query = `SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50`;
+    const notifications = db.prepare(query).all(req.user.id);
     const unreadCount = notifications.filter(n => n.is_read === 0).length;
 
     res.json({ success: true, count: notifications.length, unreadCount, notifications });
@@ -35,8 +21,8 @@ router.get('/', authenticateToken, (req, res) => {
 // PUT /api/notifications/:id/read
 router.put('/:id/read', authenticateToken, (req, res) => {
   try {
-    const notifId = req.params.id;
-    db.prepare(`UPDATE notifications SET is_read = 1 WHERE id = ?`).run(notifId);
+    const notifId = parseInt(req.params.id, 10);
+    db.prepare(`UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?`).run(notifId, req.user.id);
     res.json({ success: true, message: 'تم تحديث حالة الإشعار' });
   } catch (error) {
     console.error('Mark notification read error:', error);
@@ -47,12 +33,7 @@ router.put('/:id/read', authenticateToken, (req, res) => {
 // PUT /api/notifications/read-all
 router.put('/read-all', authenticateToken, (req, res) => {
   try {
-    const isManager = req.user.role === 'manager';
-    if (isManager) {
-      db.prepare(`UPDATE notifications SET is_read = 1 WHERE user_id IS NULL OR user_id = ?`).run(req.user.id);
-    } else {
-      db.prepare(`UPDATE notifications SET is_read = 1 WHERE user_id = ?`).run(req.user.id);
-    }
+    db.prepare(`UPDATE notifications SET is_read = 1 WHERE user_id = ?`).run(req.user.id);
     res.json({ success: true, message: 'تم تحديد جميع الإشعارات كمقروءة' });
   } catch (error) {
     console.error('Read all error:', error);
@@ -63,12 +44,7 @@ router.put('/read-all', authenticateToken, (req, res) => {
 // DELETE /api/notifications/clear-all (Clear all notifications for user)
 router.delete('/clear-all', authenticateToken, (req, res) => {
   try {
-    const isManager = req.user.role === 'manager';
-    if (isManager) {
-      db.prepare(`DELETE FROM notifications WHERE user_id IS NULL OR user_id = ?`).run(req.user.id);
-    } else {
-      db.prepare(`DELETE FROM notifications WHERE user_id = ?`).run(req.user.id);
-    }
+    db.prepare(`DELETE FROM notifications WHERE user_id = ?`).run(req.user.id);
     res.json({ success: true, message: 'تم مسح جميع الإشعارات بنجاح' });
   } catch (error) {
     console.error('Clear all notifications error:', error);
@@ -80,7 +56,7 @@ router.delete('/clear-all', authenticateToken, (req, res) => {
 router.delete('/:id', authenticateToken, (req, res) => {
   try {
     const notifId = parseInt(req.params.id, 10);
-    db.prepare(`DELETE FROM notifications WHERE id = ?`).run(notifId);
+    db.prepare(`DELETE FROM notifications WHERE id = ? AND user_id = ?`).run(notifId, req.user.id);
     res.json({ success: true, message: 'تم حذف الإشعار' });
   } catch (error) {
     console.error('Delete notification error:', error);

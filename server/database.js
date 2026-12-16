@@ -532,6 +532,12 @@ try {
   if (!attCols.includes('overtime_amount')) {
     db.exec(`ALTER TABLE attendance_records ADD COLUMN overtime_amount REAL DEFAULT 0;`);
   }
+
+  const holidayCols = db.prepare('PRAGMA table_info(holidays)').all().map(c => c.name);
+  if (!holidayCols.includes('manager_id')) {
+    db.exec(`ALTER TABLE holidays ADD COLUMN manager_id INTEGER DEFAULT 1;`);
+    db.exec(`UPDATE holidays SET manager_id = 1 WHERE manager_id IS NULL;`);
+  }
 } catch (migErr) {
   console.error('Migration error:', migErr);
 }
@@ -758,6 +764,57 @@ function getCurrentMonthString() {
   return getCairoNowParts().monthStr;
 }
 
+/**
+ * Read a company setting scoped to `managerId` (key prefix `company:${managerId}:${key}`),
+ * falling back to the global default key if not overridden for this company.
+ */
+function getCompanySetting(key, managerId = null) {
+  const effectiveMgr = managerId ? parseInt(managerId, 10) : null;
+  if (effectiveMgr && effectiveMgr !== 1) {
+    const scoped = db.prepare(`SELECT value FROM company_settings WHERE key = ?`).get(`company:${effectiveMgr}:${key}`);
+    if (scoped && scoped.value !== undefined) return scoped.value;
+  }
+  const base = db.prepare(`SELECT value FROM company_settings WHERE key = ?`).get(key);
+  return base ? base.value : undefined;
+}
+
+/**
+ * Persist a company setting scoped to `managerId`.
+ * Company 1 writes directly to the base key for backward compatibility;
+ * all other companies write to `company:${managerId}:${key}` so tenants never overwrite each other.
+ */
+function setCompanySetting(key, value, managerId = 1, category = 'general', description = '') {
+  const effectiveMgr = managerId ? parseInt(managerId, 10) : 1;
+  const scopedKey = effectiveMgr === 1 ? key : `company:${effectiveMgr}:${key}`;
+  db.prepare(`
+    INSERT OR REPLACE INTO company_settings (key, value, category, description)
+    VALUES (?, ?, ?, ?)
+  `).run(scopedKey, String(value), category, description);
+}
+
+/**
+ * Return a plain key->value map of settings effective for `managerId`.
+ */
+function getCompanySettingsMapForManager(managerId = 1) {
+  const rows = db.prepare(`SELECT key, value FROM company_settings`).all();
+  const map = {};
+  for (const r of rows) {
+    if (!r.key.startsWith('company:')) {
+      map[r.key] = r.value;
+    }
+  }
+  const effectiveMgr = managerId ? parseInt(managerId, 10) : 1;
+  if (effectiveMgr && effectiveMgr !== 1) {
+    const prefix = `company:${effectiveMgr}:`;
+    for (const r of rows) {
+      if (r.key.startsWith(prefix)) {
+        map[r.key.slice(prefix.length)] = r.value;
+      }
+    }
+  }
+  return map;
+}
+
 module.exports = {
   db,
   logAudit,
@@ -767,5 +824,8 @@ module.exports = {
   getCairoNowParts,
   getTodayString,
   getCurrentTimeString,
-  getCurrentMonthString
+  getCurrentMonthString,
+  getCompanySetting,
+  setCompanySetting,
+  getCompanySettingsMapForManager
 };

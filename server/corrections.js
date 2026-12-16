@@ -1,6 +1,6 @@
 const express = require('express');
 const { db, logAudit, createNotification } = require('./database');
-const { authenticateToken, requireManager } = require('./auth');
+const { authenticateToken, requireManager, isManagedEmployee } = require('./auth');
 
 const router = express.Router();
 
@@ -27,6 +27,10 @@ router.get('/', authenticateToken, (req, res) => {
     if (!isManager) {
       query += ` AND c.employee_id = ? `;
       params.push(req.user.id);
+    } else {
+      const managerId = req.user.manager_id || req.user.id;
+      query += ` AND (u.manager_id = ? OR (u.manager_id IS NULL AND ? = 1)) `;
+      params.push(managerId, managerId);
     }
 
     if (status) {
@@ -90,9 +94,11 @@ router.post('/', authenticateToken, (req, res) => {
       clientIp
     );
 
-    // Notify managers
+    // Notify employee's manager strictly
+    const empRow = db.prepare(`SELECT manager_id FROM users WHERE id = ?`).get(req.user.id);
+    const targetMgrId = (empRow && empRow.manager_id) || 1;
     createNotification(
-      null,
+      targetMgrId,
       'طلب تصحيح حضور جديد',
       `قدم الموظف ${req.user.full_name} طلب تصحيح حضور ليوم ${date}.`,
       'info'
@@ -121,6 +127,10 @@ router.put('/:id/review', authenticateToken, requireManager, (req, res) => {
     const correction = db.prepare(`SELECT * FROM attendance_corrections WHERE id = ?`).get(correctionId);
     if (!correction) {
       return res.status(404).json({ success: false, error: 'طلب التصحيح غير موجود' });
+    }
+    const managerId = req.user.manager_id || req.user.id;
+    if (!isManagedEmployee(managerId, correction.employee_id)) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بمراجعة طلب لموظف جهة أخرى' });
     }
 
     const newStatus = action === 'approve' ? 'approved' : 'rejected';

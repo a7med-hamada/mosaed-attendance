@@ -229,7 +229,7 @@ router.get('/employee-month-details', authenticateToken, (req, res) => {
     syncMissingAbsencesForMonth(month, managerId);
 
     const employee = db.prepare(`
-      SELECT u.id, u.employee_code, u.full_name, u.email, u.job_title, u.phone, u.hire_date, u.profile_photo, u.base_salary,
+      SELECT u.id, u.employee_code, u.full_name, u.email, u.role, u.job_title, u.phone, u.hire_date, u.profile_photo, u.base_salary,
              d.name as department_name
       FROM users u
       LEFT JOIN departments d ON u.department_id = d.id
@@ -465,7 +465,12 @@ router.get('/export/csv', authenticateToken, (req, res) => {
     const managerId = req.user.manager_id || req.user.id;
     const { date_from, date_to, employee_id, department_id, status } = req.query;
 
-    syncAbsencesForDateRange(date_from, date_to, isManager ? managerId : null);
+    let syncMgrId = managerId;
+    if (!isManager) {
+      const empOwner = db.prepare('SELECT manager_id FROM users WHERE id = ?').get(req.user.id);
+      syncMgrId = (empOwner && empOwner.manager_id) || managerId || 1;
+    }
+    syncAbsencesForDateRange(date_from, date_to, syncMgrId);
 
     let query = `
       SELECT
@@ -482,6 +487,8 @@ router.get('/export/csv', authenticateToken, (req, res) => {
         ar.early_leave_minutes,
         ar.worked_hours,
         ar.estimated_deduction,
+        ar.overtime_minutes,
+        ar.overtime_amount,
         COALESCE(ar.check_in_distance, '-') as distance_meters,
         ar.verification_status,
         COALESCE(ar.notes, '') as notes

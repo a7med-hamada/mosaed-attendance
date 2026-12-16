@@ -147,8 +147,9 @@ advancesRouter.get('/', authenticateToken, (req, res) => {
       query += ` AND a.employee_id = ? `;
       params.push(req.user.id);
     } else {
+      const managerId = req.user.manager_id || req.user.id;
       query += ` AND (u.manager_id = ? OR (u.manager_id IS NULL AND ? = 1)) `;
-      params.push(req.user.id, req.user.id);
+      params.push(managerId, managerId);
       if (employee_id) {
         query += ` AND a.employee_id = ? `;
         params.push(parseInt(employee_id, 10));
@@ -319,6 +320,10 @@ advancesRouter.put('/:id/review', authenticateToken, requireManager, (req, res) 
       return res.status(404).json({ success: false, error: 'طلب السلفة غير موجود' });
     }
 
+    const managerId = req.user.manager_id || req.user.id;
+    if (!isManagedEmployee(managerId, advance.employee_id)) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بمراجعة سلفة لموظف شركة أخرى' });
+    }
     const nowIso = new Date().toISOString();
     db.prepare(`
       UPDATE salary_advances
@@ -377,6 +382,9 @@ advancesRouter.delete('/:id', authenticateToken, (req, res) => {
       }
     }
 
+    if (isManager && !isManagedEmployee(req.user.manager_id || req.user.id, advance.employee_id)) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بحذف سلفة لموظف شركة أخرى' });
+    }
     db.prepare('DELETE FROM salary_advances WHERE id = ?').run(id);
 
     if (isManager) {
@@ -428,8 +436,9 @@ bonusesRouter.get('/', authenticateToken, (req, res) => {
       query += ` AND b.employee_id = ? `;
       params.push(req.user.id);
     } else {
+      const managerId = req.user.manager_id || req.user.id;
       query += ` AND (u.manager_id = ? OR (u.manager_id IS NULL AND ? = 1)) `;
-      params.push(req.user.id, req.user.id);
+      params.push(managerId, managerId);
       if (employee_id) {
         query += ` AND b.employee_id = ? `;
         params.push(parseInt(employee_id, 10));
@@ -591,8 +600,9 @@ deductionsRouter.get('/', authenticateToken, (req, res) => {
       query += ` AND d.employee_id = ? `;
       params.push(req.user.id);
     } else {
+      const managerId = req.user.manager_id || req.user.id;
       query += ` AND (u.manager_id = ? OR (u.manager_id IS NULL AND ? = 1)) `;
-      params.push(req.user.id, req.user.id);
+      params.push(managerId, managerId);
       if (employee_id) {
         query += ` AND d.employee_id = ? `;
         params.push(parseInt(employee_id, 10));

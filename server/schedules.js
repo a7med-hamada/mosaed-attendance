@@ -1,19 +1,21 @@
 const express = require('express');
 const { db, logAudit } = require('./database');
-const { authenticateToken, requireManager } = require('./auth');
+const { authenticateToken, requireManager, isManagedResource } = require('./auth');
 
 const router = express.Router();
 
-// GET /api/schedules
+// GET /api/schedules (scoped strictly to user's company)
 router.get('/', authenticateToken, (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const schedules = db.prepare(`
       SELECT s.*, COUNT(u.id) as assigned_employees
       FROM schedules s
-      LEFT JOIN users u ON (s.id = u.schedule_id AND u.is_active = 1)
+      LEFT JOIN users u ON (s.id = u.schedule_id AND u.is_active = 1 AND (u.manager_id = ? OR (? = 1 AND u.manager_id IS NULL)))
+      WHERE s.manager_id = ? OR (? = 1 AND s.manager_id IS NULL)
       GROUP BY s.id
       ORDER BY s.id ASC
-    `).all();
+    `).all(managerId, managerId, managerId, managerId);
 
     res.json({ success: true, count: schedules.length, schedules });
   } catch (error) {
@@ -25,21 +27,23 @@ router.get('/', authenticateToken, (req, res) => {
 // POST /api/schedules (Manager only)
 router.post('/', authenticateToken, requireManager, (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const { name, start_time, end_time, grace_period_minutes, half_day_threshold, absence_threshold, working_days, is_default } = req.body;
     if (!name || !start_time || !end_time) {
       return res.status(400).json({ success: false, error: 'اسم جدول الدوام ومواعيد البدء والنهاية حقول مطلوبة' });
     }
 
     if (is_default) {
-      db.prepare(`UPDATE schedules SET is_default = 0`).run();
+      db.prepare(`UPDATE schedules SET is_default = 0 WHERE manager_id = ? OR (? = 1 AND manager_id IS NULL)`).run(managerId, managerId);
     }
 
     const stmt = db.prepare(`
-      INSERT INTO schedules (name, start_time, end_time, grace_period_minutes, half_day_threshold, absence_threshold, working_days, is_default)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO schedules (manager_id, name, start_time, end_time, grace_period_minutes, half_day_threshold, absence_threshold, working_days, is_default)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const result = stmt.run(
+      managerId,
       name.trim(),
       start_time,
       end_time,
@@ -63,16 +67,20 @@ router.post('/', authenticateToken, requireManager, (req, res) => {
 // PUT /api/schedules/:id (Manager only)
 router.put('/:id', authenticateToken, requireManager, (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const targetId = parseInt(req.params.id, 10);
     const oldSched = db.prepare(`SELECT * FROM schedules WHERE id = ?`).get(targetId);
     if (!oldSched) {
       return res.status(404).json({ success: false, error: 'جدول الدوام غير موجود' });
     }
+    if (!isManagedResource('schedules', managerId, targetId)) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بتعديل جدول دوام شركة أخرى' });
+    }
 
     const { name, start_time, end_time, grace_period_minutes, half_day_threshold, absence_threshold, working_days, is_default } = req.body;
 
     if (is_default) {
-      db.prepare(`UPDATE schedules SET is_default = 0`).run();
+      db.prepare(`UPDATE schedules SET is_default = 0 WHERE manager_id = ? OR (? = 1 AND manager_id IS NULL)`).run(managerId, managerId);
     }
 
     db.prepare(`
@@ -105,13 +113,17 @@ router.put('/:id', authenticateToken, requireManager, (req, res) => {
 // DELETE /api/schedules/:id
 router.delete('/:id', authenticateToken, requireManager, (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const targetId = parseInt(req.params.id, 10);
     const oldSched = db.prepare(`SELECT * FROM schedules WHERE id = ?`).get(targetId);
     if (!oldSched) {
       return res.status(404).json({ success: false, error: 'جدول الدوام غير موجود' });
     }
+    if (!isManagedResource('schedules', managerId, targetId)) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بحذف جدول دوام شركة أخرى' });
+    }
 
-    db.prepare(`UPDATE users SET schedule_id = NULL WHERE schedule_id = ?`).run(targetId);
+    db.prepare(`UPDATE users SET schedule_id = NULL WHERE schedule_id = ? AND (manager_id = ? OR (? = 1 AND manager_id IS NULL))`).run(targetId, managerId, managerId);
     db.prepare(`DELETE FROM schedules WHERE id = ?`).run(targetId);
 
     const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
@@ -125,13 +137,18 @@ router.delete('/:id', authenticateToken, requireManager, (req, res) => {
 });
 
 // ==========================================
-// Official Holidays Endpoints
+// Official Holidays Endpoints (scoped per company)
 // ==========================================
 
 // GET /api/schedules/holidays
 router.get('/holidays/list', authenticateToken, (req, res) => {
   try {
-    const holidays = db.prepare(`SELECT * FROM holidays ORDER BY date ASC`).all();
+    const managerId = req.user.manager_id || req.user.id;
+    const holidays = db.prepare(`
+      SELECT * FROM holidays
+      WHERE manager_id = ? OR (? = 1 AND manager_id IS NULL)
+      ORDER BY date ASC
+    `).all(managerId, managerId);
     res.json({ success: true, holidays });
   } catch (error) {
     console.error('Get holidays error:', error);
@@ -142,13 +159,14 @@ router.get('/holidays/list', authenticateToken, (req, res) => {
 // POST /api/schedules/holidays (Manager only)
 router.post('/holidays', authenticateToken, requireManager, (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const { name, date, is_recurring } = req.body;
     if (!name || !date) {
       return res.status(400).json({ success: false, error: 'اسم العطلة والتاريخ حقول مطلوبة' });
     }
 
-    const stmt = db.prepare(`INSERT INTO holidays (name, date, is_recurring) VALUES (?, ?, ?)`);
-    const result = stmt.run(name.trim(), date, is_recurring ? 1 : 0);
+    const stmt = db.prepare(`INSERT INTO holidays (manager_id, name, date, is_recurring) VALUES (?, ?, ?, ?)`);
+    const result = stmt.run(managerId, name.trim(), date, is_recurring ? 1 : 0);
 
     const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     logAudit(req.user.id, req.user.full_name, 'ADD_HOLIDAY', 'holidays', result.lastInsertRowid, null, req.body, 'إضافة عطلة رسمية', clientIp);
@@ -163,7 +181,15 @@ router.post('/holidays', authenticateToken, requireManager, (req, res) => {
 // DELETE /api/schedules/holidays/:id (Manager only)
 router.delete('/holidays/:id', authenticateToken, requireManager, (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const targetId = parseInt(req.params.id, 10);
+    const existing = db.prepare(`SELECT * FROM holidays WHERE id = ?`).get(targetId);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'العطلة غير موجودة' });
+    }
+    if (existing.manager_id !== managerId && !(managerId === 1 && !existing.manager_id)) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بحذف عطلة تخص شركة أخرى' });
+    }
     db.prepare(`DELETE FROM holidays WHERE id = ?`).run(targetId);
     res.json({ success: true, message: 'تم حذف العطلة الرسمية بنجاح' });
   } catch (error) {

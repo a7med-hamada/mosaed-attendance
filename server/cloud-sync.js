@@ -104,49 +104,86 @@ let lastSyncTime = 0;
 let lastKnownUpdatedAt = null;
 let lastGistEtag = null;
 let syncInProgress = null;
-const lastAutoBackupByManager = new Map();
-const AUTO_BACKUP_COOLDOWN_MS = 30000;
-
-function isDestructivePreBackupRoute(req) {
-  if (req.method === 'DELETE' && !req.path.includes('/notifications')) {
-    return true;
+function shouldCaptureUndoSnapshot(req) {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    return false;
   }
-  if (req.method === 'POST' && (req.path.includes('/settings/shifts') || req.path.includes('/settings/restore'))) {
-    return true;
+  const p = req.path || '';
+  if (
+    p.includes('/auth/') ||
+    p.includes('/notifications') ||
+    p.includes('/whatsapp') ||
+    p.includes('/super-admin') ||
+    p.includes('/attendance/check-in') ||
+    p.includes('/attendance/check-out') ||
+    p.includes('/attendance/face-reset-request') ||
+    p.includes('/settings/backup') ||
+    p.includes('/settings/restore') ||
+    p.includes('/settings/undo')
+  ) {
+    return false;
   }
-  if (req.method === 'PUT' && req.path === '/api/settings') {
-    return true;
-  }
-  return false;
+  return (
+    p.startsWith('/api/employees') ||
+    p.startsWith('/api/attendance') ||
+    p.startsWith('/api/corrections') ||
+    p.startsWith('/api/deductions') ||
+    p.startsWith('/api/bonuses') ||
+    p.startsWith('/api/advances') ||
+    p.startsWith('/api/leaves') ||
+    p.startsWith('/api/permissions') ||
+    p.startsWith('/api/departments') ||
+    p.startsWith('/api/schedules') ||
+    p.startsWith('/api/branches') ||
+    p.startsWith('/api/wfh') ||
+    p.startsWith('/api/settings')
+  );
 }
 
-function capturePreDeleteBackupIfNeeded(req) {
+function describeUndoAction(req) {
+  const p = req.path || '';
+  const m = req.method;
+  if (p.startsWith('/api/employees')) return m === 'DELETE' ? 'حذف موظف' : (m === 'POST' ? 'إضافة موظف' : 'تعديل بيانات موظف');
+  if (p.startsWith('/api/settings/workplace') || p.startsWith('/api/branches')) return m === 'DELETE' ? 'حذف فرع/موقع عمل' : 'تعديل موقع العمل / الفروع';
+  if (p.startsWith('/api/settings/working-hours') || p.startsWith('/api/settings/shifts') || p.startsWith('/api/schedules')) return 'تعديل مواعيد العمل / الورديات / العطلات';
+  if (p.startsWith('/api/settings')) return 'تعديل إعدادات الشركة';
+  if (p.startsWith('/api/deductions')) return m === 'DELETE' ? 'حذف خصم' : 'إضافة/تعديل خصم';
+  if (p.startsWith('/api/bonuses')) return m === 'DELETE' ? 'حذف مكافأة' : 'إضافة مكافأة';
+  if (p.startsWith('/api/advances')) return m === 'DELETE' ? 'حذف سلفة' : 'مراجعة/تعديل سلفة';
+  if (p.startsWith('/api/attendance') || p.startsWith('/api/corrections')) return m === 'DELETE' ? 'حذف سجل حضور' : 'إضافة/تعديل سجل حضور';
+  if (p.startsWith('/api/leaves') || p.startsWith('/api/permissions')) return m === 'DELETE' ? 'حذف إجازة/إذن' : 'مراجعة إجازة/إذن';
+  if (p.startsWith('/api/wfh')) return m === 'DELETE' ? 'حذف يوم عمل من المنزل' : 'تعديل جدول العمل من المنزل';
+  if (p.startsWith('/api/departments')) return m === 'DELETE' ? 'حذف قسم' : 'إضافة/تعديل قسم';
+  return `${m} ${p}`;
+}
+
+/**
+ * Capture a compact per-company snapshot BEFORE a manager mutation runs.
+ * Returns the snapshot backupId (so it can be discarded if the request errors/aborts).
+ */
+function capturePreActionUndoSnapshot(req) {
   try {
-    if (!isDestructivePreBackupRoute(req)) return;
+    if (!shouldCaptureUndoSnapshot(req)) return null;
     const token = extractToken(req);
-    if (!token) return;
+    if (!token) return null;
     const decoded = jwt.verify(token, JWT_SECRET);
-    if (!decoded || decoded.role !== 'manager') return;
+    if (!decoded || decoded.role !== 'manager') return null;
 
     const managerId = decoded.manager_id || decoded.id;
-    if (!managerId) return;
-
-    const isRestore = req.path.includes('/settings/restore');
-    const actionTag = req.method === 'DELETE'
-      ? 'auto_pre_delete'
-      : (isRestore ? 'auto_pre_restore' : 'auto_pre_settings');
-    const cooldownKey = `${managerId}:${actionTag}`;
-    const now = Date.now();
-    const lastAt = lastAutoBackupByManager.get(cooldownKey) || 0;
-    if (!isRestore && (now - lastAt < AUTO_BACKUP_COOLDOWN_MS)) {
-      return;
-    }
+    if (!managerId) return null;
 
     const { createCompanySnapshot } = require('./company-backup');
-    const snap = createCompanySnapshot(managerId, actionTag, `نسخة تلقائية قبل ${req.method} ${req.path}`);
-    if (snap) {
-      lastAutoBackupByManager.set(cooldownKey, now);
-    }
+    const snap = createCompanySnapshot(managerId, 'auto_undo', describeUndoAction(req));
+    return snap ? snap.backupId : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function rollbackUnusedUndoSnapshot(backupId) {
+  if (!backupId) return;
+  try {
+    db.prepare(`DELETE FROM company_backups WHERE id = ? AND trigger_action = 'auto_undo'`).run(backupId);
   } catch (_) {}
 }
 
@@ -488,7 +525,16 @@ async function cloudSyncMiddleware(req, res, next) {
   }
 
   if (!CLOUD_SYNC_ENABLED) {
-    capturePreDeleteBackupIfNeeded(req);
+    const undoSnapId = capturePreActionUndoSnapshot(req);
+    if (undoSnapId) {
+      const origJson = res.json.bind(res);
+      res.json = function (body) {
+        if (res.statusCode >= 400 || (body && body.success === false)) {
+          rollbackUnusedUndoSnapshot(undoSnapId);
+        }
+        return origJson(body);
+      };
+    }
     return next();
   }
 
@@ -522,7 +568,7 @@ async function cloudSyncMiddleware(req, res, next) {
       console.error('[CloudSync] Request-time load failed:', error.message);
     }
 
-    capturePreDeleteBackupIfNeeded(req);
+    const undoSnapId = capturePreActionUndoSnapshot(req);
 
     if (isMutation) {
       const origJson = res.json.bind(res);
@@ -531,6 +577,8 @@ async function cloudSyncMiddleware(req, res, next) {
           try {
             await saveToCloud();
           } catch (_) {}
+        } else {
+          rollbackUnusedUndoSnapshot(undoSnapId);
         }
         return origJson(body);
       };
@@ -544,7 +592,7 @@ async function cloudSyncMiddleware(req, res, next) {
     return next();
   }
 
-  capturePreDeleteBackupIfNeeded(req);
+  const undoSnapId = capturePreActionUndoSnapshot(req);
 
   if (isMutation) {
     const origJson = res.json.bind(res);
@@ -556,6 +604,8 @@ async function cloudSyncMiddleware(req, res, next) {
             await saveToCloud();
           } catch (_) {}
         });
+      } else {
+        rollbackUnusedUndoSnapshot(undoSnapId);
       }
       return result;
     };

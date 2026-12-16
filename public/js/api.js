@@ -1,4 +1,29 @@
 // Centralized API Client & Utility Functions
+// Branded Waqty Global Loader Helpers
+let waqtyLoaderCount = 0;
+function showWaqtyLoader(text = 'جاري التحميل...') {
+  waqtyLoaderCount++;
+  const el = document.getElementById('waqty-global-loader');
+  const txt = document.getElementById('waqty-global-loader-text');
+  if (txt && text) txt.textContent = text;
+  if (el) {
+    el.classList.remove('hidden');
+    el.classList.add('flex');
+  }
+}
+function hideWaqtyLoader(force = false) {
+  waqtyLoaderCount = force ? 0 : Math.max(0, waqtyLoaderCount - 1);
+  if (waqtyLoaderCount === 0) {
+    const el = document.getElementById('waqty-global-loader');
+    if (el) {
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+  }
+}
+window.showWaqtyLoader = showWaqtyLoader;
+window.hideWaqtyLoader = hideWaqtyLoader;
+
 const API = {
   baseUrl: '/api',
 
@@ -33,6 +58,27 @@ const API = {
 
   async request(endpoint, options = {}) {
     const headers = options.headers || {};
+    const isBackgroundPoll = (
+      options.silent === true ||
+      endpoint.includes('/live-today') ||
+      endpoint.includes('/notifications') ||
+      endpoint.includes('/system/time') ||
+      endpoint.includes('/verify-password') ||
+      endpoint.includes('/undo-status')
+    );
+
+    let loaderVisible = false;
+    let loaderTimer = null;
+    if (options.showLoader) {
+      loaderVisible = true;
+      showWaqtyLoader(typeof options.showLoader === 'string' ? options.showLoader : 'جاري التحميل...');
+    } else if (!isBackgroundPoll) {
+      loaderTimer = setTimeout(() => {
+        loaderVisible = true;
+        showWaqtyLoader('جاري الاتصال بسيرفر وقتي...');
+      }, 350);
+    }
+
     const token = this.getToken();
 
     if (token) {
@@ -79,6 +125,9 @@ const API = {
     } catch (err) {
       console.error(`API Error [${endpoint}]:`, err);
       throw err;
+    } finally {
+      if (loaderTimer) clearTimeout(loaderTimer);
+      if (loaderVisible) hideWaqtyLoader();
     }
   },
 
@@ -337,6 +386,17 @@ const API = {
 
   updateWorkingHours(data) {
     return this.request('/settings/working-hours', { method: 'PUT', body: data });
+  },
+
+  getUndoStatus() {
+    return this.request('/settings/undo-status', { silent: true });
+  },
+
+  undoLastAction() {
+    return this.request('/settings/undo', {
+      method: 'POST',
+      showLoader: 'جاري استعادة بيانات المنشأة للخطوة السابقة...'
+    });
   },
 
   getShifts() {

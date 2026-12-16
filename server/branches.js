@@ -135,9 +135,9 @@ router.post('/request', authenticateToken, requireManager, async (req, res) => {
 
     try { await saveToCloud(); } catch (_) {}
 
-    // Send notification to Super Admin / System
+    // Send notification to requesting manager (avoid global NULL broadcast across companies)
     createNotification(
-      null,
+      managerId,
       'طلب فرع جديد قيد الدفع',
       `قدمت منشأة (${parentCompanyName}) طلباً لإنشاء فرع جديد (${branch_name.trim()})، وهو بانتظار تحويل الرسوم وتأكيد التفعيل.`,
       'warning',
@@ -261,17 +261,15 @@ router.delete('/:id', authenticateToken, requireManager, async (req, res) => {
       return res.status(404).json({ success: false, error: 'الفرع غير موجود' });
     }
 
-    // Protect primary company headquarters (id 1 or primary manager's main workplace)
-    if (targetWp.id === 1 || (targetWp.manager_id === managerId && targetWp.id === 1)) {
+    // Protect primary company headquarters (cannot delete own primary HQ via branches endpoint)
+    if (targetWp.id === 1 || !branchManagerId || branchManagerId === managerId) {
       return res.status(400).json({ success: false, error: 'لا يمكن حذف المقر الرئيسي الأساسي للشركة' });
     }
 
-    // Verify ownership
-    if (branchManagerId && branchManagerId !== managerId) {
-      const bm = db.prepare('SELECT parent_manager_id FROM users WHERE id = ?').get(branchManagerId);
-      if (bm && bm.parent_manager_id && bm.parent_manager_id !== managerId) {
-        return res.status(403).json({ success: false, error: 'غير مصرح بحذف هذا الفرع' });
-      }
+    // Strict ownership verification: branchManagerId MUST be a sub-manager owned by caller's company
+    const bm = db.prepare('SELECT parent_manager_id FROM users WHERE id = ?').get(branchManagerId);
+    if (!bm || bm.parent_manager_id !== managerId) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بحذف هذا الفرع' });
     }
 
     const branchName = targetWp.company_name || targetWp.name || 'فرع';

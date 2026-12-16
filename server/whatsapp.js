@@ -1,6 +1,6 @@
 const express = require('express');
 const { db, getTodayString } = require('./database');
-const { authenticateToken, requireManager } = require('./auth');
+const { authenticateToken, requireManager, isManagedEmployee } = require('./auth');
 
 const router = express.Router();
 
@@ -331,23 +331,26 @@ router.put('/settings', authenticateToken, requireManager, (req, res) => {
 // GET /api/whatsapp/morning-briefing (Preview & generate data)
 router.get('/morning-briefing', authenticateToken, requireManager, (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const today = req.query.date || getTodayString();
     const settings = getWhatsAppSettings();
 
-    // Active employees for this manager
+    // Active employees for this manager strictly
     const employees = db.prepare(`
       SELECT id, employee_code, full_name, phone, job_title
       FROM users
       WHERE role = 'employee' AND is_active = 1
+        AND (manager_id = ? OR (manager_id IS NULL AND ? = 1))
       ORDER BY full_name ASC
-    `).all();
+    `).all(managerId, managerId);
 
-    // Today's attendance records
+    // Today's attendance records for this manager's employees only
     const records = db.prepare(`
-      SELECT employee_id, check_in_time, status, late_minutes, estimated_deduction
-      FROM attendance_records
-      WHERE date = ?
-    `).all(today);
+      SELECT ar.employee_id, ar.check_in_time, ar.status, ar.late_minutes, ar.estimated_deduction
+      FROM attendance_records ar
+      JOIN users u ON ar.employee_id = u.id
+      WHERE ar.date = ? AND (u.manager_id = ? OR (u.manager_id IS NULL AND ? = 1))
+    `).all(today, managerId, managerId);
 
     const recordMap = new Map();
     records.forEach(r => recordMap.set(r.employee_id, r));
@@ -452,11 +455,20 @@ router.get('/morning-briefing', authenticateToken, requireManager, (req, res) =>
 // POST /api/whatsapp/morning-briefing/send
 router.post('/morning-briefing/send', authenticateToken, requireManager, async (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const today = req.body.date || getTodayString();
     const settings = getWhatsAppSettings();
 
-    const employees = db.prepare(`SELECT id, employee_code, full_name, phone FROM users WHERE role = 'employee' AND is_active = 1`).all();
-    const records = db.prepare(`SELECT employee_id, check_in_time, status, late_minutes, estimated_deduction FROM attendance_records WHERE date = ?`).all(today);
+    const employees = db.prepare(`
+      SELECT id, employee_code, full_name, phone FROM users
+      WHERE role = 'employee' AND is_active = 1 AND (manager_id = ? OR (manager_id IS NULL AND ? = 1))
+    `).all(managerId, managerId);
+    const records = db.prepare(`
+      SELECT ar.employee_id, ar.check_in_time, ar.status, ar.late_minutes, ar.estimated_deduction
+      FROM attendance_records ar
+      JOIN users u ON ar.employee_id = u.id
+      WHERE ar.date = ? AND (u.manager_id = ? OR (u.manager_id IS NULL AND ? = 1))
+    `).all(today, managerId, managerId);
 
     const recordMap = new Map();
     records.forEach(r => recordMap.set(r.employee_id, r));
@@ -559,9 +571,13 @@ router.post('/morning-briefing/send', authenticateToken, requireManager, async (
 // POST /api/whatsapp/send-payslip (Single Employee)
 router.post('/send-payslip', authenticateToken, requireManager, async (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const { employee_id, month, tafqeet } = req.body;
     if (!employee_id || !month) {
       return res.status(400).json({ success: false, error: 'معرف الموظف والشهر مطلوبان' });
+    }
+    if (!isManagedEmployee(managerId, parseInt(employee_id, 10))) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بإرسال كشف راتب لموظف شركة أخرى' });
     }
 
     const emp = db.prepare(`
@@ -658,6 +674,7 @@ router.post('/send-payslip', authenticateToken, requireManager, async (req, res)
 // POST /api/whatsapp/send-all-payslips (Bulk Send)
 router.post('/send-all-payslips', authenticateToken, requireManager, async (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const { month } = req.body;
     if (!month) {
       return res.status(400).json({ success: false, error: 'الشهر مطلوب' });
@@ -666,7 +683,8 @@ router.post('/send-all-payslips', authenticateToken, requireManager, async (req,
     const employees = db.prepare(`
       SELECT id, employee_code, full_name, phone, job_title, base_salary
       FROM users WHERE role = 'employee' AND is_active = 1
-    `).all();
+        AND (manager_id = ? OR (manager_id IS NULL AND ? = 1))
+    `).all(managerId, managerId);
 
     const settings = getWhatsAppSettings();
     const results = [];

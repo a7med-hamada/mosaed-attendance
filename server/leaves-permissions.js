@@ -1,6 +1,6 @@
 const express = require('express');
 const { db, logAudit, createNotification, getTodayString, getCurrentTimeString, getCurrentMonthString } = require('./database');
-const { authenticateToken, requireManager } = require('./auth');
+const { authenticateToken, requireManager, isManagedEmployee } = require('./auth');
 
 const leavesRouter = express.Router();
 const permissionsRouter = express.Router();
@@ -40,7 +40,11 @@ function calculateHoursCount(startTimeStr, endTimeStr) {
 leavesRouter.get('/balance', authenticateToken, (req, res) => {
   try {
     const isManager = req.user.role === 'manager';
+    const managerId = req.user.manager_id || req.user.id;
     const targetUserId = (isManager && req.query.employee_id) ? parseInt(req.query.employee_id, 10) : req.user.id;
+    if (isManager && req.query.employee_id && !isManagedEmployee(managerId, targetUserId)) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بعرض رصيد موظف شركة أخرى' });
+    }
 
     const user = db.prepare('SELECT id, full_name, annual_leave_balance FROM users WHERE id = ?').get(targetUserId);
     if (!user) {
@@ -124,8 +128,9 @@ leavesRouter.get('/', authenticateToken, (req, res) => {
       query += ` AND lr.employee_id = ? `;
       params.push(req.user.id);
     } else {
-      query += ` AND (u.manager_id = ? OR lr.employee_id = ?) `;
-      params.push(req.user.id, req.user.id);
+      const managerId = req.user.manager_id || req.user.id;
+      query += ` AND (u.manager_id = ? OR (u.manager_id IS NULL AND ? = 1) OR lr.employee_id = ?) `;
+      params.push(managerId, managerId, req.user.id);
 
       if (employee_id) {
         query += ` AND lr.employee_id = ? `;
@@ -299,7 +304,7 @@ leavesRouter.put('/:id/review', authenticateToken, requireManager, (req, res) =>
       return res.status(404).json({ success: false, error: 'طلب الإجازة غير موجود' });
     }
 
-    if (leave.manager_id !== req.user.id && req.user.id !== 1) {
+    if (!isManagedEmployee(req.user.manager_id || req.user.id, leave.employee_id)) {
       return res.status(403).json({ success: false, error: 'غير مصرح بمراجعة طلب لموظف جهة أخرى' });
     }
 
@@ -370,6 +375,9 @@ leavesRouter.delete('/:id', authenticateToken, (req, res) => {
 
     if (leave.employee_id !== req.user.id && req.user.role !== 'manager') {
       return res.status(403).json({ success: false, error: 'غير مصرح بإلغاء هذا الطلب' });
+    }
+    if (req.user.role === 'manager' && !isManagedEmployee(req.user.manager_id || req.user.id, leave.employee_id)) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بحذف طلب موظف شركة أخرى' });
     }
 
     if (leave.status !== 'pending' && req.user.role !== 'manager') {
@@ -445,8 +453,9 @@ permissionsRouter.get('/', authenticateToken, (req, res) => {
       query += ` AND pr.employee_id = ? `;
       params.push(req.user.id);
     } else {
-      query += ` AND (u.manager_id = ? OR pr.employee_id = ?) `;
-      params.push(req.user.id, req.user.id);
+      const managerId = req.user.manager_id || req.user.id;
+      query += ` AND (u.manager_id = ? OR (u.manager_id IS NULL AND ? = 1) OR pr.employee_id = ?) `;
+      params.push(managerId, managerId, req.user.id);
 
       if (employee_id) {
         query += ` AND pr.employee_id = ? `;
@@ -554,7 +563,7 @@ permissionsRouter.put('/:id/review', authenticateToken, requireManager, (req, re
       return res.status(404).json({ success: false, error: 'طلب الإذن غير موجود' });
     }
 
-    if (perm.manager_id !== req.user.id && req.user.id !== 1) {
+    if (!isManagedEmployee(req.user.manager_id || req.user.id, perm.employee_id)) {
       return res.status(403).json({ success: false, error: 'غير مصرح بمراجعة طلب لموظف جهة أخرى' });
     }
 
@@ -616,6 +625,9 @@ permissionsRouter.delete('/:id', authenticateToken, (req, res) => {
 
     if (perm.employee_id !== req.user.id && req.user.role !== 'manager') {
       return res.status(403).json({ success: false, error: 'غير مصرح بإلغاء هذا الطلب' });
+    }
+    if (req.user.role === 'manager' && !isManagedEmployee(req.user.manager_id || req.user.id, perm.employee_id)) {
+      return res.status(403).json({ success: false, error: 'غير مصرح بحذف إذن موظف شركة أخرى' });
     }
 
     if (perm.status !== 'pending' && req.user.role !== 'manager') {

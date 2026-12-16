@@ -1,7 +1,7 @@
 const express = require('express');
-const { db, logAudit, getCurrentMonthString } = require('./database');
+const { db, logAudit, getCurrentMonthString, getTodayString, setCompanySetting, getCompanySettingsMapForManager } = require('./database');
 const { authenticateToken, requireManager } = require('./auth');
-const { evaluateAttendanceStatusAndDeduction, calculateOvertime } = require('./attendance');
+const { evaluateAttendanceStatusAndDeduction, calculateOvertime, timeToMinutes } = require('./attendance');
 
 function getWorkdaysFromWeekendDays(weekendDaysStr) {
   if (!weekendDaysStr || weekendDaysStr === 'none' || weekendDaysStr === 'null') {
@@ -107,7 +107,7 @@ const router = express.Router();
 // GET /api/settings (Settings, workplace, schedule, and setup checklist)
 router.get('/', authenticateToken, (req, res) => {
   try {
-    const managerId = req.user.role === 'manager' ? req.user.id : (req.user.manager_id || 1);
+    const managerId = req.user.role === 'manager' ? (req.user.manager_id || req.user.id) : (req.user.manager_id || 1);
 
     // Get workplace for this manager
     let workplace = db.prepare(`SELECT * FROM workplaces WHERE manager_id = ? LIMIT 1`).get(managerId);
@@ -121,12 +121,8 @@ router.get('/', authenticateToken, (req, res) => {
       schedule = db.prepare(`SELECT * FROM schedules WHERE id = 1 LIMIT 1`).get();
     }
 
-    // Settings
-    const settingsRows = db.prepare(`SELECT * FROM company_settings`).all();
-    const settingsMap = {};
-    settingsRows.forEach(row => {
-      settingsMap[row.key] = row.value;
-    });
+    // Scoped settings for this manager
+    const settingsMap = getCompanySettingsMapForManager(managerId);
 
     if (!settingsMap['weekend_days']) {
       if (schedule && schedule.working_days) {
@@ -195,7 +191,7 @@ router.get('/', authenticateToken, (req, res) => {
 // PUT /api/settings/workplace (Manager sets workplace location & geofence)
 router.put('/workplace', authenticateToken, requireManager, (req, res) => {
   try {
-    const managerId = req.user.id;
+    const managerId = req.user.manager_id || req.user.id;
     const { company_name, name, latitude, longitude, allowed_radius_meters, max_gps_accuracy_meters } = req.body;
 
     if (latitude === undefined || longitude === undefined || !allowed_radius_meters) {
@@ -263,7 +259,7 @@ router.put('/workplace', authenticateToken, requireManager, (req, res) => {
 // PUT /api/settings/working-hours (Manager defines working hours & attendance rules)
 router.put('/working-hours', authenticateToken, requireManager, (req, res) => {
   try {
-    const managerId = req.user.id;
+    const managerId = req.user.manager_id || req.user.id;
     const start_time = req.body.start_time || req.body.work_start_time;
     const end_time = req.body.end_time || req.body.work_end_time;
     const grace_period_minutes = req.body.grace_period_minutes !== undefined ? req.body.grace_period_minutes : req.body.grace_period_mins;
@@ -288,10 +284,7 @@ router.put('/working-hours', authenticateToken, requireManager, (req, res) => {
     let working_days = schedule ? schedule.working_days : '0,1,2,3,4';
     if (weekend_days !== undefined && weekend_days !== null) {
       working_days = getWorkdaysFromWeekendDays(weekend_days);
-      db.prepare(`
-        INSERT INTO company_settings (key, value) VALUES ('weekend_days', ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-      `).run(String(weekend_days));
+      setCompanySetting('weekend_days', weekend_days, managerId, 'general', 'أيام العطلة الأسبوعية');
     }
 
     if (schedule) {
@@ -346,7 +339,7 @@ router.put('/working-hours', authenticateToken, requireManager, (req, res) => {
 // PUT /api/settings/company (Manager updates general company rules & deductions)
 router.put('/company', authenticateToken, requireManager, (req, res) => {
   try {
-    const managerId = req.user.id;
+    const managerId = req.user.manager_id || req.user.id;
     const settings = { ...req.body };
     if (!settings || typeof settings !== 'object') {
       return res.status(400).json({ success: false, error: 'بيانات غير صالحة' });
@@ -361,14 +354,8 @@ router.put('/company', authenticateToken, requireManager, (req, res) => {
       db.prepare(`UPDATE schedules SET working_days = ? WHERE manager_id = ? OR (manager_id IS NULL AND ? = 1)`).run(working_days, managerId, managerId);
     }
 
-    const upsertStmt = db.prepare(`
-      INSERT INTO company_settings (key, value)
-      VALUES (?, ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `);
-
     for (const [key, value] of Object.entries(settings)) {
-      upsertStmt.run(key, String(value));
+      setCompanySetting(key, value, managerId, 'general');
     }
 
     if (apply_scope === 'from_month_start') {
@@ -404,7 +391,7 @@ router.put('/company', authenticateToken, requireManager, (req, res) => {
 router.get('/shifts', authenticateToken, (req, res) => {
   try {
     const user = req.user;
-    const managerId = user.role === 'manager' ? user.id : (user.manager_id || 1);
+    const managerId = user.role === 'manager' ? (user.manager_id || user.id) : (user.manager_id || 1);
 
     let workplace = db.prepare('SELECT schedule_mode FROM workplaces WHERE manager_id = ? LIMIT 1').get(managerId);
     if (!workplace && managerId === 1) {
@@ -448,7 +435,7 @@ router.get('/shifts', authenticateToken, (req, res) => {
 // POST /api/settings/shifts (Save schedule mode and multi-shift periods)
 router.post('/shifts', authenticateToken, requireManager, (req, res) => {
   try {
-    const managerId = req.user.id;
+    const managerId = req.user.manager_id || req.user.id;
     const { schedule_mode, shifts, weekend_days } = req.body;
 
     const mode = schedule_mode === 'shifts' ? 'shifts' : 'normal';
@@ -465,10 +452,7 @@ router.post('/shifts', authenticateToken, requireManager, (req, res) => {
     if (weekend_days !== undefined && weekend_days !== null) {
       const working_days = getWorkdaysFromWeekendDays(weekend_days);
       db.prepare(`UPDATE schedules SET working_days = ? WHERE manager_id = ? OR (manager_id IS NULL AND ? = 1)`).run(working_days, managerId, managerId);
-      db.prepare(`
-        INSERT INTO company_settings (key, value) VALUES ('weekend_days', ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-      `).run(String(weekend_days));
+      setCompanySetting('weekend_days', weekend_days, managerId, 'general', 'أيام العطلة الأسبوعية');
     }
 
     // 3. Save shifts if provided
@@ -740,10 +724,12 @@ router.post('/manager-face-reset', authenticateToken, requireManager, (req, res)
 // GET /api/settings/backups - List company backups
 router.get('/backups', authenticateToken, requireManager, (req, res) => {
   try {
-    const { listCompanyBackups } = require('./company-backup');
+    const { listCompanyBackups, getUndoCount, getLatestUndoMetadata } = require('./company-backup');
     const managerId = req.user.manager_id || req.user.id;
     const backups = listCompanyBackups(managerId);
-    res.json({ success: true, backups });
+    const undoCount = getUndoCount(managerId);
+    const latestUndo = getLatestUndoMetadata(managerId);
+    res.json({ success: true, backups, undoCount, latestUndo });
   } catch (error) {
     console.error('List manager backups error:', error);
     res.status(500).json({ success: false, error: 'فشل في استرجاع النسخ الاحتياطية' });
@@ -790,7 +776,9 @@ router.post('/restore', authenticateToken, requireManager, async (req, res) => {
       return res.status(403).json({ success: false, error: 'كلمة المرور غير صحيحة. تم إلغاء الاستعادة لحماية البيانات.' });
     }
 
-    const result = await restoreCompanyData(managerId, backup_id ? parseInt(backup_id, 10) : null);
+    const result = await restoreCompanyData(managerId, backup_id ? parseInt(backup_id, 10) : null, {
+      expectedManagerId: managerId
+    });
 
     const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     logAudit(
@@ -808,7 +796,53 @@ router.post('/restore', authenticateToken, requireManager, async (req, res) => {
     res.json(result);
   } catch (error) {
     console.error('Manager restore backup error:', error);
-    res.status(500).json({ success: false, error: error.message || 'فشل استعادة بيانات المنشأة' });
+    res.status(error.statusCode || 500).json({ success: false, error: error.message || 'فشل استعادة بيانات المنشأة' });
+  }
+});
+
+// GET /api/settings/undo-status - Get remaining step-by-step undo steps for manager's company
+router.get('/undo-status', authenticateToken, requireManager, (req, res) => {
+  try {
+    const { getUndoCount, getLatestUndoMetadata } = require('./company-backup');
+    const managerId = req.user.manager_id || req.user.id;
+    res.json({
+      success: true,
+      undoCount: getUndoCount(managerId),
+      latestUndo: getLatestUndoMetadata(managerId)
+    });
+  } catch (error) {
+    console.error('Manager undo status error:', error);
+    res.status(500).json({ success: false, error: 'فشل في التحقق من سجل التراجع' });
+  }
+});
+
+// POST /api/settings/undo - Step-by-step undo of the latest deletion/modification for manager's company
+router.post('/undo', authenticateToken, requireManager, async (req, res) => {
+  try {
+    const { undoLastCompanyChange } = require('./company-backup');
+    const managerId = req.user.manager_id || req.user.id;
+    const result = await undoLastCompanyChange(managerId, managerId);
+    if (!result.success) {
+      return res.status(result.empty ? 404 : 400).json(result);
+    }
+
+    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    logAudit(
+      req.user.id,
+      req.user.full_name,
+      'UNDO_LAST_COMPANY_ACTION',
+      'company_backups',
+      result.undoneBackupId || 0,
+      null,
+      result.restored,
+      `تراجع عن آخر تعديل/حذف للشركة: ${result.undoneSummary || ''}`,
+      clientIp
+    );
+
+    res.json(result);
+  } catch (error) {
+    console.error('Manager undo action error:', error);
+    res.status(error.statusCode || 500).json({ success: false, error: error.message || 'فشل في التراجع عن آخر إجراء' });
   }
 });
 

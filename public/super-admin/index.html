@@ -65,6 +65,20 @@
 </head>
 <body class="min-h-screen flex flex-col antialiased selection:bg-emerald-500 selection:text-white">
 
+  <!-- Waqty Branded Global Loading Overlay -->
+  <div id="sa-global-loader" class="fixed inset-0 z-[220] hidden items-center justify-center bg-[#080f20]/80 backdrop-blur-md">
+    <div class="bg-slate-900/95 border border-emerald-500/30 rounded-3xl px-8 py-7 shadow-2xl flex flex-col items-center gap-4 text-center max-w-xs mx-4">
+      <div class="relative w-20 h-20 flex items-center justify-center">
+        <div class="absolute inset-0 rounded-full border-4 border-emerald-500/20 border-t-emerald-400 animate-spin"></div>
+        <img src="/icons/icon-192.png" alt="WAQTY" class="w-12 h-12 rounded-2xl object-contain animate-pulse" />
+      </div>
+      <div>
+        <img src="/waqty-logo.png" alt="وقتي" class="h-7 w-auto mx-auto object-contain mb-1.5" />
+        <p id="sa-global-loader-text" class="text-xs font-bold text-slate-200">جاري تنفيذ العملية...</p>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div id="toast-container" class="fixed top-5 left-5 z-[200] flex flex-col gap-2 pointer-events-none"></div>
 
@@ -1264,19 +1278,49 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       else localStorage.removeItem(TOKEN_KEY);
     }
 
+    let saLoaderCount = 0;
+    function showSaLoader(text = 'جاري التحميل...') {
+      saLoaderCount++;
+      const el = document.getElementById('sa-global-loader');
+      const txt = document.getElementById('sa-global-loader-text');
+      if (txt && text) txt.textContent = text;
+      if (el) { el.classList.remove('hidden'); el.classList.add('flex'); }
+    }
+    function hideSaLoader() {
+      saLoaderCount = Math.max(0, saLoaderCount - 1);
+      if (saLoaderCount === 0) {
+        const el = document.getElementById('sa-global-loader');
+        if (el) { el.classList.add('hidden'); el.classList.remove('flex'); }
+      }
+    }
+
     async function apiRequest(endpoint, options = {}) {
       const token = getToken();
       const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const res = await fetch(endpoint, { ...options, headers });
-      if (res.status === 401 || res.status === 403) {
-        if (endpoint !== '/api/super-admin/login') {
-          setToken(null);
-          showAuthModal();
-        }
+      let shown = false;
+      let timer = null;
+      if (options.showLoader) {
+        shown = true;
+        showSaLoader(typeof options.showLoader === 'string' ? options.showLoader : 'جاري التحميل...');
+      } else {
+        timer = setTimeout(() => { shown = true; showSaLoader('جاري الاتصال بالسيرفر...'); }, 350);
       }
-      return res.json();
+
+      try {
+        const res = await fetch(endpoint, { ...options, headers });
+        if (res.status === 401 || res.status === 403) {
+          if (endpoint !== '/api/super-admin/login') {
+            setToken(null);
+            showAuthModal();
+          }
+        }
+        return await res.json();
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (shown) hideSaLoader();
+      }
     }
 
     function togglePasswordVisibility(inputId, iconId) {
@@ -1545,6 +1589,15 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
                   <span>عرض</span>
                 </button>
 
+                <!-- Step-by-step Undo Button (per company) -->
+                <button onclick="undoCompanyStep(${c.id}, '${String(c.company_name || '').replace(/'/g, '')}')"
+                  ${(c.undo_count || 0) === 0 ? 'disabled' : ''}
+                  class="px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-all border ${(c.undo_count || 0) > 0 ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30 cursor-pointer' : 'bg-slate-800/60 text-slate-600 border-slate-800 cursor-not-allowed opacity-50'}"
+                  title="${(c.undo_count || 0) > 0 ? `تراجع عن آخر تعديل/حذف (${c.latest_undo ? c.latest_undo.summary : ''})` : 'لا توجد خطوات تراجع متاحة (مقفول)'}">
+                  <i data-lucide="${(c.undo_count || 0) > 0 ? 'rotate-ccw' : 'lock'}" class="w-3.5 h-3.5"></i>
+                  <span>${(c.undo_count || 0) > 0 ? `تراجع (${c.undo_count})` : 'مقفول'}</span>
+                </button>
+
                 <!-- Toggle Suspend Button -->
                 <button onclick="toggleCompanyStatus(${c.id}, ${c.is_active ? 0 : 1}, '${c.company_name}')"
                   class="p-2 rounded-xl text-xs font-bold transition-all border ${c.is_active ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border-amber-500/20' : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/20'}"
@@ -1718,6 +1771,35 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
         }
       } catch (err) {
         showToast('حدث خطأ في الاتصال', 'danger');
+      }
+    }
+
+    async function undoCompanyStep(companyId, companyName) {
+      const target = allCompanies.find(c => c.id === companyId);
+      const count = target ? (target.undo_count || 0) : 0;
+      if (count <= 0) return;
+
+      const reasonHint = target && target.latest_undo && target.latest_undo.summary
+        ? `(${target.latest_undo.summary})`
+        : '';
+      if (!confirm(`استعادة الحالة السابقة لشركة "${companyName}" قبل: ${reasonHint}؟\n\nالخطوات المتبقية للتراجع: ${count}`)) {
+        return;
+      }
+
+      try {
+        const res = await apiRequest(`/api/super-admin/companies/${companyId}/undo`, {
+          method: 'POST',
+          showLoader: `جاري استرجاع بيانات (${companyName})...`
+        });
+        if (res.success) {
+          showToast(res.message || 'تمت الاستعادة بنجاح', 'success');
+          loadAllData();
+        } else {
+          showToast(res.error || 'لا توجد خطوات سابقة للاستعادة', 'warning');
+          loadAllData();
+        }
+      } catch (err) {
+        showToast('حدث خطأ أثناء استعادة بيانات الشركة', 'danger');
       }
     }
 

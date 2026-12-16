@@ -125,16 +125,16 @@ router.get('/companies', authenticateSuperAdmin, async (req, res) => {
     `).all();
 
     const companies = managers.map(mgr => {
-      // Find workplace company name
+      // Find workplace company name & schedule_mode
       let wp = db.prepare(`
-        SELECT company_name, name as workplace_name, is_configured
+        SELECT company_name, name as workplace_name, is_configured, schedule_mode
         FROM workplaces
         WHERE manager_id = ?
         LIMIT 1
       `).get(mgr.id);
 
       if (!wp && mgr.id === 1) {
-        wp = db.prepare(`SELECT company_name, name as workplace_name, is_configured FROM workplaces WHERE id = 1`).get();
+        wp = db.prepare(`SELECT company_name, name as workplace_name, is_configured, schedule_mode FROM workplaces WHERE id = 1`).get();
       }
 
       // Count employees
@@ -180,6 +180,7 @@ router.get('/companies', authenticateSuperAdmin, async (req, res) => {
       const scheduleMode = (wp && wp.schedule_mode) ? wp.schedule_mode : (shiftCount > 0 ? 'shifts' : 'normal');
       const shifts = db.prepare('SELECT id, name, start_time, end_time, grace_period_minutes, early_leave_grace_minutes, COALESCE(early_checkin_minutes, 60) as early_checkin_minutes, assigned_employee_ids FROM company_shifts WHERE manager_id = ? AND is_active = 1 ORDER BY start_time ASC').all(mgr.id);
 
+      const { getUndoCount, getLatestUndoMetadata } = require('./company-backup');
       return {
         id: mgr.id,
         employee_code: mgr.employee_code,
@@ -202,7 +203,9 @@ router.get('/companies', authenticateSuperAdmin, async (req, res) => {
         attendance_count: attCount,
         schedule_mode: scheduleMode,
         shift_count: shiftCount,
-        shifts: shifts
+        shifts: shifts,
+        undo_count: getUndoCount(mgr.id),
+        latest_undo: getLatestUndoMetadata(mgr.id)
       };
     });
 
@@ -440,14 +443,21 @@ router.delete('/companies/:id', authenticateSuperAdmin, (req, res) => {
       db.prepare(`DELETE FROM salary_advances WHERE employee_id IN (${placeholders})`).run(...empIds);
       db.prepare(`DELETE FROM employee_bonuses WHERE employee_id IN (${placeholders})`).run(...empIds);
       db.prepare(`DELETE FROM employee_deductions WHERE employee_id IN (${placeholders})`).run(...empIds);
+      db.prepare(`DELETE FROM face_reset_requests WHERE employee_id IN (${placeholders})`).run(...empIds);
+      db.prepare(`DELETE FROM work_from_home_schedules WHERE employee_id IN (${placeholders})`).run(...empIds);
       db.prepare(`DELETE FROM notifications WHERE user_id IN (${placeholders})`).run(...empIds);
       db.prepare(`DELETE FROM users WHERE id IN (${placeholders})`).run(...empIds);
     }
 
-    // Delete manager's workplaces, schedules, departments, notifications, and user record
+    // Delete manager's workplaces, schedules, shifts, departments, WFH, branch requests, sub-managers, notifications, and user record
     db.prepare('DELETE FROM workplaces WHERE manager_id = ?').run(managerId);
     db.prepare('DELETE FROM schedules WHERE manager_id = ?').run(managerId);
+    db.prepare('DELETE FROM company_shifts WHERE manager_id = ?').run(managerId);
     db.prepare('DELETE FROM departments WHERE manager_id = ?').run(managerId);
+    db.prepare('DELETE FROM work_from_home_schedules WHERE manager_id = ?').run(managerId);
+    db.prepare('DELETE FROM branch_requests WHERE company_manager_id = ?').run(managerId);
+    db.prepare('DELETE FROM holidays WHERE manager_id = ?').run(managerId);
+    db.prepare('DELETE FROM users WHERE parent_manager_id = ?').run(managerId);
     db.prepare('DELETE FROM notifications WHERE user_id = ?').run(managerId);
     db.prepare('DELETE FROM users WHERE id = ?').run(managerId);
 
@@ -1112,7 +1122,41 @@ router.post('/backups/restore', authenticateSuperAdmin, async (req, res) => {
     res.json(result);
   } catch (error) {
     console.error('Super admin restore backup error:', error);
-    res.status(500).json({ success: false, error: error.message || 'فشل استعادة بيانات الشركة من النسخة الاحتياطية' });
+    res.status(error.statusCode || 500).json({ success: false, error: error.message || 'فشل استعادة بيانات الشركة من النسخة الاحتياطية' });
+  }
+});
+
+// POST /api/super-admin/companies/:id/undo - Pop and restore the last change/delete for a specific company
+router.post('/companies/:id/undo', authenticateSuperAdmin, async (req, res) => {
+  try {
+    const { undoLastCompanyChange } = require('./company-backup');
+    const managerId = parseInt(req.params.id, 10);
+    if (!managerId) {
+      return res.status(400).json({ success: false, error: 'معرف الشركة غير صالح' });
+    }
+
+    const result = await undoLastCompanyChange(managerId, managerId);
+    if (!result.success) {
+      return res.status(result.empty ? 404 : 400).json(result);
+    }
+
+    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    logAudit(
+      0,
+      'SuperAdmin',
+      'UNDO_COMPANY_ACTION',
+      'company_backups',
+      result.undoneBackupId || 0,
+      null,
+      result.restored,
+      `تراجع واستعادة خطوة سابقة لشركة (${result.companyName}): ${result.undoneSummary || ''}`,
+      clientIp
+    );
+
+    res.json(result);
+  } catch (error) {
+    console.error('Super admin undo company error:', error);
+    res.status(error.statusCode || 500).json({ success: false, error: error.message || 'فشل في التراجع عن آخر تعديل' });
   }
 });
 

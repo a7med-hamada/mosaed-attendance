@@ -71,31 +71,50 @@ function stripAttendancePhotos(records) {
   return records.map(({ check_in_photo, check_out_photo, ...rest }) => rest);
 }
 
-function resolveManagerId(identifier) {
-  if (!identifier) return 1;
-  const num = parseInt(identifier, 10);
-  if (!isNaN(num) && num > 0) {
-    const u = db.prepare('SELECT id, role, manager_id FROM users WHERE id = ?').get(num);
-    if (u) {
-      return u.role === 'manager' ? u.id : (u.manager_id || 1);
+function resolveManagerId(identifier, { allowNullFallback = false } = {}) {
+  if (identifier === null || identifier === undefined || identifier === '') {
+    return allowNullFallback ? 1 : null;
+  }
+  const str = String(identifier).trim();
+  if (/^\d+$/.test(str)) {
+    const num = parseInt(str, 10);
+    if (num > 0) {
+      const u = db.prepare('SELECT id, role, manager_id, parent_manager_id FROM users WHERE id = ?').get(num);
+      if (u) {
+        if (u.role === 'manager') return u.parent_manager_id || u.id;
+        return u.manager_id || 1;
+      }
     }
+    return null;
   }
 
-  // Try matching by email
-  const byEmail = db.prepare('SELECT id, role, manager_id FROM users WHERE email = ?').get(String(identifier).trim());
+  // Try matching by exact email
+  const byEmail = db.prepare('SELECT id, role, manager_id, parent_manager_id FROM users WHERE LOWER(email) = LOWER(?)').get(str);
   if (byEmail) {
-    return byEmail.role === 'manager' ? byEmail.id : (byEmail.manager_id || 1);
+    if (byEmail.role === 'manager') return byEmail.parent_manager_id || byEmail.id;
+    return byEmail.manager_id || 1;
   }
 
   // Try matching by workplace company name
-  const byWp = db.prepare('SELECT manager_id FROM workplaces WHERE company_name LIKE ? LIMIT 1').get(`%${String(identifier).trim()}%`);
+  const byWp = db.prepare('SELECT manager_id FROM workplaces WHERE company_name LIKE ? LIMIT 1').get(`%${str}%`);
   if (byWp && byWp.manager_id) return byWp.manager_id;
 
   // Try matching by company_backups
-  const byBackup = db.prepare('SELECT manager_id FROM company_backups WHERE company_name LIKE ? ORDER BY id DESC LIMIT 1').get(`%${String(identifier).trim()}%`);
+  const byBackup = db.prepare('SELECT manager_id FROM company_backups WHERE company_name LIKE ? ORDER BY id DESC LIMIT 1').get(`%${str}%`);
   if (byBackup && byBackup.manager_id) return byBackup.manager_id;
 
-  return 1;
+  return allowNullFallback ? 1 : null;
+}
+
+function getLiveCompanyUserIds(managerId) {
+  const rows = db.prepare(`
+    SELECT id FROM users
+    WHERE id = ?
+       OR manager_id = ?
+       OR parent_manager_id = ?
+       OR (? = 1 AND role = 'employee' AND manager_id IS NULL)
+  `).all(managerId, managerId, managerId, managerId);
+  return rows.map(r => r.id);
 }
 
 /**
@@ -103,9 +122,12 @@ function resolveManagerId(identifier) {
  */
 function createCompanySnapshot(targetManagerId, triggerAction = 'auto_snapshot', customSummary = null) {
   try {
-    const managerId = resolveManagerId(targetManagerId);
-    const manager = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'manager'").get(managerId)
-      || db.prepare("SELECT * FROM users WHERE id = 1").get();
+    const managerId = resolveManagerId(targetManagerId, { allowNullFallback: false });
+    if (!managerId) {
+      console.warn(`[CompanyBackup] Invalid manager identifier: ${targetManagerId}`);
+      return null;
+    }
+    const manager = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'manager'").get(managerId);
 
     if (!manager) {
       console.warn(`[CompanyBackup] No manager found for ID ${managerId}`);
@@ -117,26 +139,32 @@ function createCompanySnapshot(targetManagerId, triggerAction = 'auto_snapshot',
     const wp = db.prepare('SELECT company_name FROM workplaces WHERE manager_id = ? OR (id = 1 AND ? = 1) LIMIT 1').get(manager.id, manager.id);
     if (wp && wp.company_name) {
       companyName = wp.company_name;
-    } else {
-      const setting = db.prepare("SELECT value FROM company_settings WHERE key = 'company_name'").get();
-      if (setting && setting.value) companyName = setting.value;
-      else if (manager.full_name) companyName = manager.full_name;
+    } else if (manager.full_name) {
+      companyName = manager.full_name;
     }
 
-    // Collect all employees under this manager
+    // Collect branch sub-managers and all employees strictly under this company
+    const subManagers = db.prepare(`
+      SELECT * FROM users WHERE role = 'manager' AND parent_manager_id = ?
+    `).all(manager.id);
+    const subMgrIds = subManagers.map(m => m.id);
+
     const employees = db.prepare(`
       SELECT * FROM users
       WHERE role = 'employee' AND (manager_id = ? OR (? = 1 AND manager_id IS NULL))
     `).all(manager.id, manager.id);
 
-    const allUserIds = [manager.id, ...employees.map(e => e.id)];
+    const allUserIds = [...new Set([manager.id, ...subMgrIds, ...employees.map(e => e.id)])];
     const placeholders = allUserIds.map(() => '?').join(',');
 
-    // Collect all company entities
-    const workplaces = db.prepare(`SELECT * FROM workplaces WHERE manager_id = ? OR (? = 1 AND id = 1)`).all(manager.id, manager.id);
-    const shifts = db.prepare(`SELECT * FROM company_shifts WHERE manager_id = ? OR (? = 1 AND (manager_id IS NULL OR manager_id = 1))`).all(manager.id, manager.id);
-    const schedules = db.prepare(`SELECT * FROM schedules WHERE manager_id = ? OR (? = 1 AND id = 1)`).all(manager.id, manager.id);
-    const departments = db.prepare(`SELECT * FROM departments WHERE manager_id = ? OR (? = 1 AND (manager_id IS NULL OR manager_id = 1))`).all(manager.id, manager.id);
+    // Collect all company entities strictly scoped to this managerId
+    const mgrScopeIds = [manager.id, ...subMgrIds];
+    const mgrPlaceholders = mgrScopeIds.map(() => '?').join(',');
+    const workplaces = db.prepare(`SELECT * FROM workplaces WHERE manager_id IN (${mgrPlaceholders}) OR (? = 1 AND id = 1)`).all(...mgrScopeIds, manager.id);
+    const shifts = db.prepare(`SELECT * FROM company_shifts WHERE manager_id IN (${mgrPlaceholders}) OR (? = 1 AND manager_id IS NULL)`).all(...mgrScopeIds, manager.id);
+    const schedules = db.prepare(`SELECT * FROM schedules WHERE manager_id IN (${mgrPlaceholders}) OR (? = 1 AND (id = 1 OR manager_id IS NULL))`).all(...mgrScopeIds, manager.id);
+    const departments = db.prepare(`SELECT * FROM departments WHERE manager_id IN (${mgrPlaceholders}) OR (? = 1 AND manager_id IS NULL)`).all(...mgrScopeIds, manager.id);
+    const holidays = db.prepare(`SELECT * FROM holidays WHERE manager_id IN (${mgrPlaceholders}) OR (? = 1 AND manager_id IS NULL)`).all(...mgrScopeIds, manager.id);
 
     const rawAttendanceRecords = db.prepare(`SELECT * FROM attendance_records WHERE employee_id IN (${placeholders})`).all(...allUserIds);
     const attendanceRecords = stripAttendancePhotos(rawAttendanceRecords);
@@ -148,21 +176,24 @@ function createCompanySnapshot(targetManagerId, triggerAction = 'auto_snapshot',
     const permissions = db.prepare(`SELECT * FROM permission_requests WHERE employee_id IN (${placeholders})`).all(...allUserIds);
     const faceResets = db.prepare(`SELECT * FROM face_reset_requests WHERE employee_id IN (${placeholders})`).all(...allUserIds);
     const workFromHomeSchedules = db.prepare(`SELECT * FROM work_from_home_schedules WHERE employee_id IN (${placeholders})`).all(...allUserIds);
-    const settings = db.prepare(`SELECT * FROM company_settings`).all();
+    const notifications = db.prepare(`SELECT * FROM notifications WHERE user_id IN (${placeholders})`).all(...allUserIds);
+    const settings = db.prepare(`SELECT * FROM company_settings WHERE key LIKE ?`).all(`company:${manager.id}:%`);
 
     const snapshotPayload = {
-      snapshotVersion: 2,
+      snapshotVersion: 3,
       createdAt: new Date().toISOString(),
       managerId: manager.id,
       companyName,
       triggerAction,
       tables: {
         manager,
+        subManagers,
         employees,
         workplaces,
         shifts,
         schedules,
         departments,
+        holidays,
         attendanceRecords,
         attendanceCorrections,
         deductions,
@@ -172,6 +203,7 @@ function createCompanySnapshot(targetManagerId, triggerAction = 'auto_snapshot',
         permissions,
         faceResets,
         workFromHomeSchedules,
+        notifications,
         settings
       }
     };
@@ -188,14 +220,14 @@ function createCompanySnapshot(targetManagerId, triggerAction = 'auto_snapshot',
       ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
     `).run(manager.id, companyName, triggerAction, summary, employeeCount, recordsCount, encryptedData);
 
-    // Prune older backups for this manager beyond 5 to prevent excessive storage
+    // Prune auto_undo steps beyond 10 separately from manual/archive snapshots (keep 5 manual/archive)
     try {
-      const oldBackups = db.prepare(`
-        SELECT id FROM company_backups
-        WHERE manager_id = ?
-        ORDER BY id DESC
-        LIMIT -1 OFFSET 5
-      `).all(manager.id);
+      const isAuto = String(triggerAction).startsWith('auto_');
+      const oldBackups = db.prepare(
+        isAuto
+          ? `SELECT id FROM company_backups WHERE manager_id = ? AND trigger_action LIKE 'auto_%' ORDER BY id DESC LIMIT -1 OFFSET 10`
+          : `SELECT id FROM company_backups WHERE manager_id = ? AND trigger_action NOT LIKE 'auto_%' ORDER BY id DESC LIMIT -1 OFFSET 5`
+      ).all(manager.id);
       if (oldBackups.length > 0) {
         const delIds = oldBackups.map(b => b.id).join(',');
         db.exec(`DELETE FROM company_backups WHERE id IN (${delIds});`);
@@ -220,22 +252,40 @@ function createCompanySnapshot(targetManagerId, triggerAction = 'auto_snapshot',
 /**
  * Restore an entire company dataset from an encrypted snapshot
  */
-async function restoreCompanyData(companyIdentifier, specificBackupId = null) {
-  const managerId = resolveManagerId(companyIdentifier);
+async function restoreCompanyData(companyIdentifier, specificBackupId = null, options = {}) {
+  const { expectedManagerId = null, consumeUndoBackup = false } = options || {};
+  const managerId = resolveManagerId(companyIdentifier, { allowNullFallback: false });
+  const scopedOwnerId = expectedManagerId ? resolveManagerId(expectedManagerId, { allowNullFallback: false }) : managerId;
 
   let backupRow = null;
   if (specificBackupId) {
     backupRow = db.prepare('SELECT * FROM company_backups WHERE id = ?').get(specificBackupId);
-  } else {
+    if (backupRow && expectedManagerId && backupRow.manager_id !== scopedOwnerId) {
+      const err = new Error('غير مصرح باستعادة نسخة احتياطية تخص شركة أخرى');
+      err.statusCode = 403;
+      throw err;
+    }
+  } else if (scopedOwnerId) {
     backupRow = db.prepare(`
       SELECT * FROM company_backups
-      WHERE manager_id = ? OR company_name LIKE ?
+      WHERE manager_id = ?
       ORDER BY id DESC LIMIT 1
-    `).get(managerId, `%${String(companyIdentifier).trim()}%`);
+    `).get(scopedOwnerId);
+  } else if (typeof companyIdentifier === 'string' && !/^\d+$/.test(companyIdentifier.trim())) {
+    backupRow = db.prepare(`
+      SELECT * FROM company_backups
+      WHERE company_name LIKE ?
+      ORDER BY id DESC LIMIT 1
+    `).get(`%${companyIdentifier.trim()}%`);
   }
 
   if (!backupRow) {
     throw new Error(`لا توجد نسخ احتياطية مسجلة للشركة: ${companyIdentifier}`);
+  }
+  if (expectedManagerId && backupRow.manager_id !== scopedOwnerId) {
+    const err = new Error('غير مصرح باستعادة نسخة احتياطية تخص شركة أخرى');
+    err.statusCode = 403;
+    throw err;
   }
 
   const payload = decryptPayload(backupRow.encrypted_data);
@@ -245,11 +295,13 @@ async function restoreCompanyData(companyIdentifier, specificBackupId = null) {
 
   const {
     manager,
+    subManagers = [],
     employees = [],
     workplaces = [],
     shifts = [],
     schedules = [],
     departments = [],
+    holidays = [],
     attendanceRecords = [],
     attendanceCorrections = [],
     deductions = [],
@@ -259,17 +311,28 @@ async function restoreCompanyData(companyIdentifier, specificBackupId = null) {
     permissions = [],
     faceResets = [],
     workFromHomeSchedules = [],
+    notifications = [],
     settings = []
   } = payload.tables;
 
   const targetMgrId = (manager && manager.id) || backupRow.manager_id;
-  const allUserIds = [targetMgrId, ...employees.map(e => e.id)].filter(Boolean);
+  if (expectedManagerId && targetMgrId !== scopedOwnerId) {
+    const err = new Error('بيانات النسخة الاحتياطية لا تطابق هذه الشركة');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const snapshotUserIds = [targetMgrId, ...subManagers.map(m => m.id), ...employees.map(e => e.id)].filter(Boolean);
+  const liveUserIds = getLiveCompanyUserIds(targetMgrId);
+  const allUserIds = [...new Set([...snapshotUserIds, ...liveUserIds])];
+  const liveSubMgrIds = db.prepare(`SELECT id FROM users WHERE role = 'manager' AND parent_manager_id = ?`).all(targetMgrId).map(r => r.id);
+  const allMgrIds = [...new Set([targetMgrId, ...subManagers.map(m => m.id), ...liveSubMgrIds])];
 
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN IMMEDIATE;');
 
   try {
-    // 1. Purge existing data ONLY for this company
+    // 1. Purge BOTH live and snapshot data strictly for THIS company (clean undo of additions as well as deletions)
     if (allUserIds.length > 0) {
       const p = allUserIds.map(() => '?').join(',');
       db.prepare(`DELETE FROM attendance_records WHERE employee_id IN (${p})`).run(...allUserIds);
@@ -281,13 +344,17 @@ async function restoreCompanyData(companyIdentifier, specificBackupId = null) {
       db.prepare(`DELETE FROM permission_requests WHERE employee_id IN (${p})`).run(...allUserIds);
       db.prepare(`DELETE FROM face_reset_requests WHERE employee_id IN (${p})`).run(...allUserIds);
       db.prepare(`DELETE FROM work_from_home_schedules WHERE employee_id IN (${p})`).run(...allUserIds);
+      db.prepare(`DELETE FROM notifications WHERE user_id IN (${p})`).run(...allUserIds);
       db.prepare(`DELETE FROM users WHERE id IN (${p})`).run(...allUserIds);
     }
 
-    db.prepare('DELETE FROM workplaces WHERE manager_id = ?').run(targetMgrId);
-    db.prepare('DELETE FROM company_shifts WHERE manager_id = ?').run(targetMgrId);
-    db.prepare('DELETE FROM schedules WHERE manager_id = ?').run(targetMgrId);
-    db.prepare('DELETE FROM departments WHERE manager_id = ?').run(targetMgrId);
+    const mp = allMgrIds.map(() => '?').join(',');
+    db.prepare(`DELETE FROM workplaces WHERE manager_id IN (${mp}) OR (? = 1 AND id = 1)`).run(...allMgrIds, targetMgrId);
+    db.prepare(`DELETE FROM company_shifts WHERE manager_id IN (${mp}) OR (? = 1 AND manager_id IS NULL)`).run(...allMgrIds, targetMgrId);
+    db.prepare(`DELETE FROM schedules WHERE manager_id IN (${mp}) OR (? = 1 AND (id = 1 OR manager_id IS NULL))`).run(...allMgrIds, targetMgrId);
+    db.prepare(`DELETE FROM departments WHERE manager_id IN (${mp}) OR (? = 1 AND manager_id IS NULL)`).run(...allMgrIds, targetMgrId);
+    db.prepare(`DELETE FROM holidays WHERE manager_id IN (${mp}) OR (? = 1 AND manager_id IS NULL)`).run(...allMgrIds, targetMgrId);
+    db.prepare(`DELETE FROM work_from_home_schedules WHERE manager_id IN (${mp})`).run(...allMgrIds);
 
     // 2. Helper to dynamically insert rows matching current table schema
     function insertDynamic(table, rows) {
@@ -308,15 +375,17 @@ async function restoreCompanyData(companyIdentifier, specificBackupId = null) {
       return rows.length;
     }
 
-    // 3. Restore Manager & Employees
+    // 3. Restore Manager, Branch Sub-Managers & Employees
     if (manager) insertDynamic('users', [manager]);
+    insertDynamic('users', subManagers);
     insertDynamic('users', employees);
 
-    // 4. Restore Workplaces, Shifts, Schedules, Departments
+    // 4. Restore Workplaces, Shifts, Schedules, Departments, Holidays
     insertDynamic('workplaces', workplaces);
     insertDynamic('company_shifts', shifts);
     insertDynamic('schedules', schedules);
     insertDynamic('departments', departments);
+    insertDynamic('holidays', holidays);
 
     // 5. Restore Attendance & Financials
     insertDynamic('attendance_records', attendanceRecords);
@@ -328,18 +397,26 @@ async function restoreCompanyData(companyIdentifier, specificBackupId = null) {
     insertDynamic('permission_requests', permissions);
     insertDynamic('face_reset_requests', faceResets);
     insertDynamic('work_from_home_schedules', workFromHomeSchedules);
+    insertDynamic('notifications', notifications);
 
-    // 6. Restore Settings (merge without overwriting system settings)
+    // 6. Restore ONLY settings strictly scoped to THIS company (`company:<targetMgrId>:*`) — never overwrite global or other companies' settings
+    const scopedPrefix = `company:${targetMgrId}:`;
+    db.prepare(`DELETE FROM company_settings WHERE key LIKE ?`).run(`${scopedPrefix}%`);
     if (Array.isArray(settings) && settings.length > 0) {
       const upsertSetting = db.prepare(`
         INSERT OR REPLACE INTO company_settings (key, value, category, description)
         VALUES (?, ?, ?, ?)
       `);
       for (const s of settings) {
-        if (s && s.key && s.value !== undefined) {
+        if (s && s.key && String(s.key).startsWith(scopedPrefix) && s.value !== undefined) {
           upsertSetting.run(s.key, String(s.value), s.category || 'general', s.description || null);
         }
       }
+    }
+
+    // 7. If step-by-step undo consumed this checkpoint, pop it cleanly so clicking Undo again steps back further
+    if (consumeUndoBackup) {
+      db.prepare(`DELETE FROM company_backups WHERE id = ? AND manager_id = ?`).run(backupRow.id, targetMgrId);
     }
 
     db.exec('COMMIT;');
@@ -393,17 +470,113 @@ function listCompanyBackups(companyIdentifier = null) {
       `).all();
     }
 
-    const managerId = resolveManagerId(companyIdentifier);
+    const str = String(companyIdentifier).trim();
+    const managerId = resolveManagerId(str, { allowNullFallback: false });
+    if (/^\d+$/.test(str)) {
+      if (!managerId) return [];
+      return db.prepare(`
+        SELECT id, manager_id, company_name, trigger_action, summary,
+               employee_count, records_count, created_at
+        FROM company_backups
+        WHERE manager_id = ?
+        ORDER BY id DESC
+      `).all(managerId);
+    }
+
+    if (managerId) {
+      return db.prepare(`
+        SELECT id, manager_id, company_name, trigger_action, summary,
+               employee_count, records_count, created_at
+        FROM company_backups
+        WHERE manager_id = ? OR company_name LIKE ?
+        ORDER BY id DESC
+      `).all(managerId, `%${str}%`);
+    }
+
     return db.prepare(`
       SELECT id, manager_id, company_name, trigger_action, summary,
              employee_count, records_count, created_at
       FROM company_backups
-      WHERE manager_id = ? OR company_name LIKE ?
+      WHERE company_name LIKE ?
       ORDER BY id DESC
-    `).all(managerId, `%${String(companyIdentifier).trim()}%`);
+    `).all(`%${str}%`);
   } catch (err) {
     return [];
   }
+}
+
+function getUndoCount(managerId) {
+  try {
+    const resolved = resolveManagerId(managerId, { allowNullFallback: false });
+    if (!resolved) return 0;
+    const row = db.prepare(`
+      SELECT count(*) as c FROM company_backups
+      WHERE manager_id = ? AND trigger_action LIKE 'auto_%'
+    `).get(resolved);
+    return row ? row.c : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function getLatestUndoMetadata(managerId) {
+  try {
+    const resolved = resolveManagerId(managerId, { allowNullFallback: false });
+    if (!resolved) return null;
+    return db.prepare(`
+      SELECT id, manager_id, company_name, trigger_action, summary, created_at
+      FROM company_backups
+      WHERE manager_id = ? AND trigger_action LIKE 'auto_%'
+      ORDER BY id DESC
+      LIMIT 1
+    `).get(resolved) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pop and restore the most recent automatic undo checkpoint for a single company.
+ */
+async function undoLastCompanyChange(companyIdentifier, expectedManagerId = null) {
+  const managerId = resolveManagerId(companyIdentifier, { allowNullFallback: false });
+  if (!managerId) {
+    return { success: false, empty: true, remainingUndoCount: 0, error: 'لم يتم العثور على الشركة المحددة' };
+  }
+  if (expectedManagerId && parseInt(expectedManagerId, 10) !== managerId) {
+    const err = new Error('غير مصرح بالتراجع عن تعديلات شركة أخرى');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const latest = getLatestUndoMetadata(managerId);
+  if (!latest) {
+    return {
+      success: false,
+      empty: true,
+      remainingUndoCount: 0,
+      latestUndo: null,
+      error: 'لا توجد خطوات تعديل أو حذف سابقة للاستعادة لهذه الشركة'
+    };
+  }
+
+  const restoreRes = await restoreCompanyData(managerId, latest.id, {
+    expectedManagerId: managerId,
+    consumeUndoBackup: true
+  });
+
+  const remainingUndoCount = getUndoCount(managerId);
+  const nextLatest = getLatestUndoMetadata(managerId);
+
+  return {
+    ...restoreRes,
+    undoneBackupId: latest.id,
+    undoneSummary: latest.summary,
+    undoneAt: latest.created_at,
+    remainingUndoCount,
+    latestUndo: nextLatest,
+    message: `تم التراجع واستعادة بيانات (${restoreRes.companyName}) قبل: ${latest.summary || 'آخر تعديل/حذف'}`
+  };
 }
 
 /**
@@ -445,7 +618,11 @@ module.exports = {
   decryptPayload,
   stripAttendancePhotos,
   compactOversizedBackups,
+  resolveManagerId,
   createCompanySnapshot,
   restoreCompanyData,
-  listCompanyBackups
+  listCompanyBackups,
+  getUndoCount,
+  getLatestUndoMetadata,
+  undoLastCompanyChange
 };

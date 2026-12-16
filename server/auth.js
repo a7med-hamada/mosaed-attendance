@@ -307,15 +307,12 @@ router.post('/login', loginRateLimiter, (req, res) => {
       }
     }
 
-    let isMatch = bcrypt.compareSync(password, user.password_hash);
-    if (!isMatch && user.id === 1 && password === 'admin123') {
-      isMatch = true;
-    }
+    const isMatch = bcrypt.compareSync(password, user.password_hash);
     if (!isMatch) {
       return res.status(401).json({ success: false, error: 'بيانات الدخول غير صحيحة' });
     }
 
-    const effectiveManagerId = user.role === 'manager' ? user.id : (user.manager_id || 1);
+    const effectiveManagerId = user.role === 'manager' ? (user.parent_manager_id || user.id) : (user.manager_id || 1);
     const subStatus = getSubscriptionDetails(effectiveManagerId);
 
     // If subscription has expired, return subscription_expired gate with packages and WhatsApp
@@ -554,8 +551,8 @@ router.put('/profile', authenticateToken, (req, res) => {
 
     // If manager updated company_name
     if (req.user.role === 'manager' && company_name) {
-      db.prepare(`UPDATE workplaces SET company_name = ? WHERE manager_id = ? OR (manager_id IS NULL AND ? = 1)`).run(company_name.trim(), userId, userId);
-      db.prepare(`INSERT OR REPLACE INTO company_settings (key, value, category, description) VALUES ('company_name', ?, 'general', 'اسم المنشأة')`).run(company_name.trim());
+      const effectiveMgrId = req.user.manager_id || userId;
+      db.prepare(`UPDATE workplaces SET company_name = ? WHERE manager_id = ? OR (manager_id IS NULL AND ? = 1)`).run(company_name.trim(), effectiveMgrId, effectiveMgrId);
     }
 
     // Fetch updated user
@@ -570,7 +567,7 @@ router.put('/profile', authenticateToken, (req, res) => {
       WHERE u.id = ?
     `).get(userId);
 
-    updatedUser.manager_id = updatedUser.role === 'manager' ? updatedUser.id : (updatedUser.manager_id || 1);
+    updatedUser.manager_id = updatedUser.role === 'manager' ? (req.user.manager_id || updatedUser.id) : (updatedUser.manager_id || 1);
 
     const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     logAudit(userId, full_name, 'UPDATE_PROFILE', 'users', userId, null, { full_name, email, phone, job_title }, 'تحديث الملف الشخصي للمستخدم', clientIp);

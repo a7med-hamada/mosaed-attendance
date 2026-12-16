@@ -7,15 +7,19 @@ const router = express.Router();
 // GET /api/audit (Manager only)
 router.get('/', authenticateToken, requireManager, (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
     const { action, target_type, date_from, date_to, search } = req.query;
 
     let query = `
       SELECT
         a.*
       FROM audit_logs a
-      WHERE 1=1
+      WHERE a.user_id IN (
+        SELECT id FROM users
+        WHERE id = ? OR manager_id = ? OR parent_manager_id = ? OR (? = 1 AND manager_id IS NULL AND role = 'employee')
+      )
     `;
-    const params = [];
+    const params = [managerId, managerId, managerId, managerId];
 
     if (action) {
       query += ` AND a.action = ? `;

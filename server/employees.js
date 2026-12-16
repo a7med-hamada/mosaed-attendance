@@ -473,7 +473,7 @@ router.post('/', authenticateToken, requireManager, (req, res) => {
         }
       }
 
-      const absenceSetting = db.prepare(`SELECT value FROM company_settings WHERE key = 'absence_deduction_amount'`).get();
+      const absenceSetting = db.prepare(`SELECT value FROM company_settings WHERE key IN ('deduction_absence_rate', 'absence_deduction_amount') ORDER BY CASE WHEN key = 'deduction_absence_rate' THEN 0 ELSE 1 END LIMIT 1`).get();
       const absenceDeduction = absenceSetting ? parseFloat(absenceSetting.value) : 100;
 
       const insertAbsentStmt = db.prepare(`

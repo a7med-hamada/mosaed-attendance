@@ -3,7 +3,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { db, logAudit, createNotification } = require('./database');
 const { loadFromCloud, saveToCloud } = require('./cloud-sync');
-const { getSuperAdminConfig } = require('./security-config');
+const { getSuperAdminConfig, getClientIp, setAuthCookie } = require('./security-config');
 const { createRateLimiter } = require('./rate-limit');
 
 const router = express.Router();

@@ -10,7 +10,7 @@ const {
   generateWhatsAppLink
 } = require('./whatsapp');
 const { syncMissingAbsencesForMonth, syncAbsencesForDateRange } = require('./absence-sync');
-const { isWorkFromHomeEnabled, getEmployeeWorkFromHomeEntry, getWfhDeductionSettings } = require('./wfh');
+const { isWorkFromHomeEnabled, getEmployeeWorkFromHomeEntry, getEmployeeUpcomingWfhSchedules, getWfhDeductionSettings } = require('./wfh');
 
 const router = express.Router();
 
@@ -1307,6 +1307,7 @@ router.get('/my-today', authenticateToken, (req, res) => {
     const isOffDay = isWeekend || !!holiday;
     const offDayReason = holiday ? `عطلة رسمية: ${holiday.name}` : (isWeekend ? 'عطلة أسبوعية رسمية للمنشأة' : null);
     const wfhTodayEntry = getEmployeeWorkFromHomeEntry(req.user.id, today);
+    const upcomingWfhSchedules = getEmployeeUpcomingWfhSchedules(req.user.id, today);
 
     res.json({
       success: true,
@@ -1321,6 +1322,7 @@ router.get('/my-today', authenticateToken, (req, res) => {
       work_from_home_enabled: isWorkFromHomeEnabled(),
       is_work_from_home: !!wfhTodayEntry,
       wfh_notes: wfhTodayEntry ? wfhTodayEntry.notes : null,
+      upcoming_wfh_schedules: upcomingWfhSchedules,
       workplace: workplace ? {
         company_name: workplace.company_name,
         name: workplace.name,

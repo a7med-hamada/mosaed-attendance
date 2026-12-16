@@ -1,5 +1,6 @@
 const { db } = require('./database');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 
 function getMasterEncryptionKey() {
   if (process.env.CLOUD_SYNC_ENCRYPTION_KEY) {
@@ -14,14 +15,16 @@ function getMasterEncryptionKey() {
 function encryptPayload(data) {
   const key = getMasterEncryptionKey();
   const iv = crypto.randomBytes(12);
+  const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(data), 'utf8'));
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const ciphertext = Buffer.concat([
-    cipher.update(JSON.stringify(data), 'utf8'),
+    cipher.update(compressed),
     cipher.final()
   ]);
   return JSON.stringify({
     version: 2,
     algorithm: 'aes-256-gcm',
+    encoding: 'gzip',
     iv: iv.toString('base64'),
     authTag: cipher.getAuthTag().toString('base64'),
     ciphertext: ciphertext.toString('base64')
@@ -45,15 +48,27 @@ function decryptPayload(envelopeStr) {
       Buffer.from(parsed.iv, 'base64')
     );
     decipher.setAuthTag(Buffer.from(parsed.authTag, 'base64'));
-    const plaintext = Buffer.concat([
+    const decryptedBuf = Buffer.concat([
       decipher.update(Buffer.from(parsed.ciphertext, 'base64')),
       decipher.final()
-    ]).toString('utf8');
+    ]);
+    const plaintext = parsed.encoding === 'gzip'
+      ? zlib.gunzipSync(decryptedBuf).toString('utf8')
+      : decryptedBuf.toString('utf8');
     return JSON.parse(plaintext);
   }
 
   // Plain JSON fallback
   return parsed;
+}
+
+/**
+ * Strip heavy base64 check-in/out selfie images from attendance rows inside snapshots
+ * while keeping all attendance timestamps, deductions, statuses, notes, and user biometric descriptors.
+ */
+function stripAttendancePhotos(records) {
+  if (!Array.isArray(records)) return [];
+  return records.map(({ check_in_photo, check_out_photo, ...rest }) => rest);
 }
 
 function resolveManagerId(identifier) {
@@ -123,7 +138,8 @@ function createCompanySnapshot(targetManagerId, triggerAction = 'auto_snapshot',
     const schedules = db.prepare(`SELECT * FROM schedules WHERE manager_id = ? OR (? = 1 AND id = 1)`).all(manager.id, manager.id);
     const departments = db.prepare(`SELECT * FROM departments WHERE manager_id = ? OR (? = 1 AND (manager_id IS NULL OR manager_id = 1))`).all(manager.id, manager.id);
 
-    const attendanceRecords = db.prepare(`SELECT * FROM attendance_records WHERE employee_id IN (${placeholders})`).all(...allUserIds);
+    const rawAttendanceRecords = db.prepare(`SELECT * FROM attendance_records WHERE employee_id IN (${placeholders})`).all(...allUserIds);
+    const attendanceRecords = stripAttendancePhotos(rawAttendanceRecords);
     const attendanceCorrections = db.prepare(`SELECT * FROM attendance_corrections WHERE employee_id IN (${placeholders})`).all(...allUserIds);
     const deductions = db.prepare(`SELECT * FROM employee_deductions WHERE employee_id IN (${placeholders})`).all(...allUserIds);
     const bonuses = db.prepare(`SELECT * FROM employee_bonuses WHERE employee_id IN (${placeholders})`).all(...allUserIds);
@@ -172,13 +188,13 @@ function createCompanySnapshot(targetManagerId, triggerAction = 'auto_snapshot',
       ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
     `).run(manager.id, companyName, triggerAction, summary, employeeCount, recordsCount, encryptedData);
 
-    // Prune older backups for this manager beyond 3 to prevent excessive storage
+    // Prune older backups for this manager beyond 5 to prevent excessive storage
     try {
       const oldBackups = db.prepare(`
         SELECT id FROM company_backups
         WHERE manager_id = ?
         ORDER BY id DESC
-        LIMIT -1 OFFSET 3
+        LIMIT -1 OFFSET 5
       `).all(manager.id);
       if (oldBackups.length > 0) {
         const delIds = oldBackups.map(b => b.id).join(',');
@@ -390,10 +406,45 @@ function listCompanyBackups(companyIdentifier = null) {
   }
 }
 
+/**
+ * Re-compress legacy oversized backup snapshots (> maxBytes) by stripping duplicate selfie photos and gzipping.
+ */
+function compactOversizedBackups(maxBytes = 300000) {
+  try {
+    const oversized = db.prepare(`
+      SELECT id, encrypted_data FROM company_backups
+      WHERE length(encrypted_data) > ?
+    `).all(maxBytes);
+    if (!oversized.length) return 0;
+
+    const updateStmt = db.prepare(`UPDATE company_backups SET encrypted_data = ? WHERE id = ?`);
+    let compacted = 0;
+    for (const row of oversized) {
+      try {
+        const payload = decryptPayload(row.encrypted_data);
+        if (!payload || !payload.tables) continue;
+        if (Array.isArray(payload.tables.attendanceRecords)) {
+          payload.tables.attendanceRecords = stripAttendancePhotos(payload.tables.attendanceRecords);
+        }
+        const reEncrypted = encryptPayload(payload);
+        if (reEncrypted.length < row.encrypted_data.length) {
+          updateStmt.run(reEncrypted, row.id);
+          compacted++;
+        }
+      } catch (_) {}
+    }
+    return compacted;
+  } catch (_) {
+    return 0;
+  }
+}
+
 module.exports = {
   getMasterEncryptionKey,
   encryptPayload,
   decryptPayload,
+  stripAttendancePhotos,
+  compactOversizedBackups,
   createCompanySnapshot,
   restoreCompanyData,
   listCompanyBackups

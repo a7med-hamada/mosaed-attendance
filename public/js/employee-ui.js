@@ -140,6 +140,8 @@ const EmployeeUI = {
       this.offDayReason = res.off_day_reason || null;
       this.isWorkFromHome = !!res.is_work_from_home;
       this.wfhNotes = res.wfh_notes || null;
+      this.todayDateStr = res.today || '';
+      this.upcomingWfhSchedules = Array.isArray(res.upcoming_wfh_schedules) ? res.upcoming_wfh_schedules : [];
       if (this.activeTab === 'attendance') {
         this.renderAttendanceTab();
       }
@@ -621,6 +623,47 @@ const EmployeeUI = {
             <p class="text-xs mt-1 text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
               تمت الموافقة من الإدارة على عملك من المنزل اليوم؛ يمكنك تسجيل الحضور والانصراف مباشرة دون الحاجة للتواجد داخل مقر العمل.${this.wfhNotes ? ` (${this.wfhNotes})` : ''}
             </p>
+          </div>
+        </div>
+        ` : ''}
+
+        ${Array.isArray(this.upcomingWfhSchedules) && this.upcomingWfhSchedules.length > 0 ? `
+        <!-- Upcoming Scheduled Work From Home Days -->
+        <div class="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-5 shadow-sm border border-purple-200/80 dark:border-purple-900/50 text-right">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-2xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-300 flex items-center justify-center flex-shrink-0">
+                <i data-lucide="calendar-days" class="w-4 h-4"></i>
+              </div>
+              <div>
+                <h4 class="font-extrabold text-sm text-slate-800 dark:text-slate-100">أيام العمل من المنزل المجدولة لك</h4>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">الأيام المعتمدة من الإدارة من اليوم فصاعداً</p>
+              </div>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300">
+              ${this.upcomingWfhSchedules.length} ${this.upcomingWfhSchedules.length === 1 ? 'يوم' : 'أيام'}
+            </span>
+          </div>
+          <div class="space-y-2">
+            ${this.upcomingWfhSchedules.map(item => {
+              const isTodayWfh = item.work_date === this.todayDateStr;
+              const dateLabel = item.formatted_date || (typeof formatArabicDateWithWeekday === 'function' ? formatArabicDateWithWeekday(item.work_date) : item.work_date);
+              const safeNotes = item.notes ? String(item.notes).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])) : '';
+              return `
+                <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl ${isTodayWfh ? 'bg-purple-50 dark:bg-purple-950/40 border border-purple-300 dark:border-purple-700' : 'bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60'}">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="w-2 h-2 rounded-full ${isTodayWfh ? 'bg-emerald-500' : 'bg-purple-500'} flex-shrink-0"></span>
+                    <div class="min-w-0">
+                      <div class="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">${dateLabel}</div>
+                      ${safeNotes ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${safeNotes}</div>` : ''}
+                    </div>
+                  </div>
+                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold flex-shrink-0 ${isTodayWfh ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300' : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300'}">
+                    ${isTodayWfh ? 'اليوم' : 'قادم'}
+                  </span>
+                </div>
+              `;
+            }).join('')}
           </div>
         </div>
         ` : ''}

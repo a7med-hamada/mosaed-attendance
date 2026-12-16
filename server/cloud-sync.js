@@ -1,5 +1,7 @@
 const { db } = require('./database');
 const crypto = require('node:crypto');
+const jwt = require('jsonwebtoken');
+const { JWT_SECRET, extractToken } = require('./security-config');
 
 const CLOUD_SYNC_ENABLED = process.env.CLOUD_SYNC_ENABLED !== 'false';
 const GIST_ID = process.env.CLOUD_SYNC_GIST_ID || '849037ac1e7076ebd3523279e961719f';
@@ -100,7 +102,53 @@ let initialLoadDone = false;
 let lastLoadSucceeded = false;
 let lastSyncTime = 0;
 let lastKnownUpdatedAt = null;
+let lastGistEtag = null;
 let syncInProgress = null;
+const lastAutoBackupByManager = new Map();
+const AUTO_BACKUP_COOLDOWN_MS = 30000;
+
+function isDestructivePreBackupRoute(req) {
+  if (req.method === 'DELETE' && !req.path.includes('/notifications')) {
+    return true;
+  }
+  if (req.method === 'POST' && (req.path.includes('/settings/shifts') || req.path.includes('/settings/restore'))) {
+    return true;
+  }
+  if (req.method === 'PUT' && req.path === '/api/settings') {
+    return true;
+  }
+  return false;
+}
+
+function capturePreDeleteBackupIfNeeded(req) {
+  try {
+    if (!isDestructivePreBackupRoute(req)) return;
+    const token = extractToken(req);
+    if (!token) return;
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded || decoded.role !== 'manager') return;
+
+    const managerId = decoded.manager_id || decoded.id;
+    if (!managerId) return;
+
+    const isRestore = req.path.includes('/settings/restore');
+    const actionTag = req.method === 'DELETE'
+      ? 'auto_pre_delete'
+      : (isRestore ? 'auto_pre_restore' : 'auto_pre_settings');
+    const cooldownKey = `${managerId}:${actionTag}`;
+    const now = Date.now();
+    const lastAt = lastAutoBackupByManager.get(cooldownKey) || 0;
+    if (!isRestore && (now - lastAt < AUTO_BACKUP_COOLDOWN_MS)) {
+      return;
+    }
+
+    const { createCompanySnapshot } = require('./company-backup');
+    const snap = createCompanySnapshot(managerId, actionTag, `نسخة تلقائية قبل ${req.method} ${req.path}`);
+    if (snap) {
+      lastAutoBackupByManager.set(cooldownKey, now);
+    }
+  } catch (_) {}
+}
 
 function applySnapshotToDatabase(snapshot) {
   if (!snapshot || !snapshot.tables) return;
@@ -266,7 +314,7 @@ async function loadFromCloud(force = false) {
   if (!CLOUD_SYNC_ENABLED) return;
 
   const now = Date.now();
-  if (!force && initialLoadDone && (now - lastSyncTime < 4000)) {
+  if (!force && initialLoadDone && (now - lastSyncTime < 8000)) {
     return;
   }
 
@@ -280,18 +328,32 @@ async function loadFromCloud(force = false) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 25000);
 
-      const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(GIST_ID)}?t=${now}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/vnd.github+json',
-          'User-Agent': 'mosaed-attendance-cloud',
-          'Cache-Control': 'no-cache'
-        },
+      const headers = {
+        'Authorization': `Bearer ${token}`,
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'mosaed-attendance-cloud',
+        'Cache-Control': 'no-cache'
+      };
+      if (lastGistEtag) {
+        headers['If-None-Match'] = lastGistEtag;
+      }
+
+      const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(GIST_ID)}`, {
+        headers,
         signal: controller.signal
       });
       clearTimeout(timeout);
 
+      if (res.status === 304) {
+        initialLoadDone = true;
+        lastLoadSucceeded = true;
+        lastSyncTime = Date.now();
+        return;
+      }
+
       if (!res.ok) throw new Error(`GitHub Gist load failed with status ${res.status}.`);
+      const nextEtag = res.headers.get('etag');
+      if (nextEtag) lastGistEtag = nextEtag;
 
       const data = await res.json();
       const file = data.files && data.files['mosaed_cloud_db.json'];
@@ -361,6 +423,11 @@ async function saveToCloud() {
       return;
     }
 
+    try {
+      const { compactOversizedBackups } = require('./company-backup');
+      compactOversizedBackups();
+    } catch (_) {}
+
     initialLoadDone = true;
     const token = getSyncToken();
     const updatedAt = new Date().toISOString();
@@ -403,6 +470,8 @@ async function saveToCloud() {
 
     if (res.ok) {
       lastKnownUpdatedAt = updatedAt;
+      const nextEtag = res.headers.get('etag');
+      if (nextEtag) lastGistEtag = nextEtag;
       lastSyncTime = Date.now();
       initialLoadDone = true;
     } else {
@@ -414,7 +483,12 @@ async function saveToCloud() {
 }
 
 async function cloudSyncMiddleware(req, res, next) {
-  if (!CLOUD_SYNC_ENABLED || !req.path.startsWith('/api')) {
+  if (!req.path.startsWith('/api')) {
+    return next();
+  }
+
+  if (!CLOUD_SYNC_ENABLED) {
+    capturePreDeleteBackupIfNeeded(req);
     return next();
   }
 
@@ -448,15 +522,12 @@ async function cloudSyncMiddleware(req, res, next) {
       console.error('[CloudSync] Request-time load failed:', error.message);
     }
 
+    capturePreDeleteBackupIfNeeded(req);
+
     if (isMutation) {
       const origJson = res.json.bind(res);
       res.json = async function (body) {
         if (res.statusCode < 400 && (!body || body.success !== false)) {
-          try {
-            const { createCompanySnapshot } = require('./company-backup');
-            const targetManager = (req.user && (req.user.manager_id || req.user.id)) || 1;
-            createCompanySnapshot(targetManager, `${req.method}_${req.path.replace(/\//g, '_')}`);
-          } catch (_) {}
           try {
             await saveToCloud();
           } catch (_) {}
@@ -473,17 +544,14 @@ async function cloudSyncMiddleware(req, res, next) {
     return next();
   }
 
+  capturePreDeleteBackupIfNeeded(req);
+
   if (isMutation) {
     const origJson = res.json.bind(res);
     res.json = function (body) {
       const result = origJson(body);
       if (res.statusCode < 400 && (!body || body.success !== false)) {
         setImmediate(async () => {
-          try {
-            const { createCompanySnapshot } = require('./company-backup');
-            const targetManager = (req.user && (req.user.manager_id || req.user.id)) || 1;
-            createCompanySnapshot(targetManager, `${req.method}_${req.path.replace(/\//g, '_')}`);
-          } catch (_) {}
           try {
             await saveToCloud();
           } catch (_) {}

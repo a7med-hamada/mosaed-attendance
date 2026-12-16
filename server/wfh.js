@@ -46,6 +46,27 @@ function getEmployeeWorkFromHomeEntry(employeeId, dateStr = getTodayString()) {
 }
 
 /**
+ * Return all upcoming (from `fromDate` onwards) WFH schedules for an employee, ordered ascending.
+ */
+function getEmployeeUpcomingWfhSchedules(employeeId, fromDate = getTodayString()) {
+  if (!isWorkFromHomeEnabled()) return [];
+  try {
+    const rows = db.prepare(`
+      SELECT id, work_date, notes, created_at
+      FROM work_from_home_schedules
+      WHERE employee_id = ? AND work_date >= ?
+      ORDER BY work_date ASC
+    `).all(employeeId, fromDate);
+    return rows.map(r => ({
+      ...r,
+      formatted_date: formatArabicWeekdayDate(r.work_date)
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Get Work From Home deduction policy (disabled by default: 0 deduction).
  */
 function getWfhDeductionSettings() {
@@ -315,10 +336,29 @@ router.delete('/:id', authenticateToken, requireManager, (req, res) => {
   }
 });
 
+// GET /api/wfh/my-schedule - Authenticated employee gets their upcoming WFH days
+router.get('/my-schedule', authenticateToken, (req, res) => {
+  try {
+    const today = getTodayString();
+    const enabled = isWorkFromHomeEnabled();
+    const schedules = getEmployeeUpcomingWfhSchedules(req.user.id, today);
+    res.json({
+      success: true,
+      enabled,
+      today,
+      schedules
+    });
+  } catch (error) {
+    console.error('Get employee WFH schedule error:', error);
+    res.status(500).json({ success: false, error: 'فشل في تحميل جدول العمل من المنزل' });
+  }
+});
+
 module.exports = {
   router,
   isWorkFromHomeEnabled,
   getEmployeeWorkFromHomeEntry,
+  getEmployeeUpcomingWfhSchedules,
   getWfhDeductionSettings,
   formatArabicWeekdayDate
 };

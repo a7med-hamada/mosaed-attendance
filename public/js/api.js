@@ -1,11 +1,9 @@
 // Centralized API Client & Utility Functions
 // Branded Waqty Global Loader Helpers
 let waqtyLoaderCount = 0;
-function showWaqtyLoader(text = 'جاري التحميل...') {
+function showWaqtyLoader() {
   waqtyLoaderCount++;
   const el = document.getElementById('waqty-global-loader');
-  const txt = document.getElementById('waqty-global-loader-text');
-  if (txt && text) txt.textContent = text;
   if (el) {
     el.classList.remove('hidden');
     el.classList.add('flex');
@@ -71,11 +69,11 @@ const API = {
     let loaderTimer = null;
     if (options.showLoader) {
       loaderVisible = true;
-      showWaqtyLoader(typeof options.showLoader === 'string' ? options.showLoader : 'جاري التحميل...');
+      showWaqtyLoader();
     } else if (!isBackgroundPoll) {
       loaderTimer = setTimeout(() => {
         loaderVisible = true;
-        showWaqtyLoader('جاري الاتصال بسيرفر وقتي...');
+        showWaqtyLoader();
       }, 350);
     }
 

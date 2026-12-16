@@ -1120,11 +1120,7 @@ const EmployeeUI = {
     }
   },
 
-  // Camera Verification Modal Flow (with Active Liveness Anti-Photo Check)
-  livenessVerified: false,
-  _livenessTimer: null,
-  _livenessBusy: false,
-
+  // Camera Verification Modal Flow
   openCameraModal(action = 'check-in') {
     const user = API.getCurrentUser() || {};
     if (!user.has_face_enrolled || !user.face_descriptor) {
@@ -1136,8 +1132,6 @@ const EmployeeUI = {
     activeCheckAction = action;
     capturedPhotoData = null;
     this.currentAttendanceDescriptor = null;
-    this.livenessVerified = false;
-    this.stopAttendanceLivenessLoop();
 
     const modal = document.getElementById('camera-modal');
     if (!modal) return;
@@ -1149,19 +1143,17 @@ const EmployeeUI = {
     const retakeBtn = document.getElementById('camera-retake-btn');
     const confirmBtn = document.getElementById('camera-confirm-btn');
     const faceStatusEl = document.getElementById('camera-face-status');
-    const unavailableEl = document.getElementById('camera-unavailable-notice');
 
     if (faceStatusEl) {
       faceStatusEl.classList.add('hidden');
       faceStatusEl.innerHTML = '';
     }
-    if (unavailableEl) unavailableEl.classList.add('hidden');
     this.setCameraVerificationOverlay('hide');
 
     // Update modal title and confirm text based on action
     const titleEl = document.querySelector('#camera-modal [data-i18n="camera_title"]');
     if (titleEl) {
-      titleEl.textContent = action === 'check-out' ? 'التحقق الحي لإثبات الانصراف' : 'التحقق الحي لإثبات الحضور';
+      titleEl.textContent = action === 'check-out' ? 'التقط صورة لإثبات الانصراف' : 'التقط صورة لإثبات الحضور';
     }
     if (confirmBtn) {
       confirmBtn.innerHTML = action === 'check-out'
@@ -1172,7 +1164,7 @@ const EmployeeUI = {
 
     if (previewImg) previewImg.classList.add('hidden');
     if (video) video.classList.remove('hidden');
-    if (snapshotBtn) snapshotBtn.classList.add('hidden');
+    if (snapshotBtn) snapshotBtn.classList.remove('hidden');
     if (retakeBtn) retakeBtn.classList.add('hidden');
     if (confirmBtn) confirmBtn.classList.add('hidden');
 
@@ -1184,14 +1176,11 @@ const EmployeeUI = {
     const modal = document.getElementById('camera-modal');
     if (modal) modal.classList.add('hidden');
     this.setCameraVerificationOverlay('hide');
-    this.stopAttendanceLivenessLoop();
     this.stopCameraStream();
   },
 
   async startCameraStream() {
     const video = document.getElementById('camera-video');
-    const unavailableEl = document.getElementById('camera-unavailable-notice');
-    if (unavailableEl) unavailableEl.classList.add('hidden');
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         cameraStream = await navigator.mediaDevices.getUserMedia({
@@ -1200,168 +1189,17 @@ const EmployeeUI = {
         });
         if (video) {
           video.srcObject = cameraStream;
-          await video.play();
+          video.play();
         }
-        this.startAttendanceLivenessLoop();
       } else {
         throw new Error('الكاميرا غير مدعومة');
       }
     } catch (err) {
-      console.warn('Camera access error:', err);
-      showToast('يجب تشغيل الكاميرا الحية لتأكيد الحضور والانصراف', 'warning');
-      this.stopAttendanceLivenessLoop();
-      if (unavailableEl) unavailableEl.classList.remove('hidden');
+      console.warn('Camera access error, fallback to file capture:', err);
+      showToast('تعذر فتح الكاميرا المباشرة، يمكنك استخدام خيار التقاط الصورة المباشر من الجهاز', 'warning');
+      const fallbackInput = document.getElementById('camera-fallback-input');
+      if (fallbackInput) fallbackInput.classList.remove('hidden');
     }
-  },
-
-  stopAttendanceLivenessLoop() {
-    if (this._livenessTimer) {
-      clearInterval(this._livenessTimer);
-      this._livenessTimer = null;
-    }
-    this._livenessBusy = false;
-    const guideEl = document.getElementById('camera-liveness-guide');
-    const stepsEl = document.getElementById('camera-liveness-steps');
-    const instrEl = document.getElementById('camera-liveness-instruction');
-    if (guideEl) guideEl.classList.add('hidden');
-    if (stepsEl) stepsEl.classList.add('hidden');
-    if (instrEl) instrEl.classList.add('hidden');
-  },
-
-  updateLivenessStepBadges(phase, challengeType = 'right') {
-    const sBlink = document.getElementById('liveness-step-blink');
-    const sChal = document.getElementById('liveness-step-challenge');
-    const sCap = document.getElementById('liveness-step-capture');
-    const chalLabel = challengeType === 'left'
-      ? '2. التفت لليسار'
-      : (challengeType === 'mouth' ? '2. افتح فمك' : '2. التفت لليمين');
-    if (sChal) sChal.textContent = chalLabel;
-
-    const doneCls = 'p-2 rounded-xl border bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold';
-    const actCls = 'p-2 rounded-xl border bg-blue-50 dark:bg-blue-950/40 border-blue-400 text-blue-600 dark:text-blue-400 text-[10px] font-bold';
-    const waitCls = 'p-2 rounded-xl border bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400 text-[10px] font-bold';
-
-    if (sBlink) sBlink.className = phase === 'blink' ? actCls : doneCls;
-    if (sChal) sChal.className = phase === 'blink' ? waitCls : (phase === 'challenge' ? actCls : doneCls);
-    if (sCap) sCap.className = phase === 'capture' ? actCls : waitCls;
-  },
-
-  async startAttendanceLivenessLoop() {
-    this.stopAttendanceLivenessLoop();
-    const video = document.getElementById('camera-video');
-    const guideEl = document.getElementById('camera-liveness-guide');
-    const stepsEl = document.getElementById('camera-liveness-steps');
-    const instrEl = document.getElementById('camera-liveness-instruction');
-    const ovalEl = document.getElementById('camera-liveness-oval');
-
-    if (guideEl) guideEl.classList.remove('hidden');
-    if (stepsEl) stepsEl.classList.remove('hidden');
-    if (instrEl) {
-      instrEl.classList.remove('hidden');
-      instrEl.textContent = 'جاري تهيئة فحص الحيوية...';
-    }
-
-    await FaceService.init();
-
-    const challenges = ['right', 'left', 'mouth'];
-    const randomChallenge = challenges[Math.floor(Math.random() * challenges.length)];
-
-    let phase = 'blink'; // 'blink' -> 'challenge' -> 'capture'
-    let sawOpenEyes = false;
-    let blinkDipSeen = false;
-    let maxEAR = 0;
-    let prevGray = null;
-    let motionFrames = 0;
-    let frontHoldFrames = 0;
-
-    this.updateLivenessStepBadges('blink', randomChallenge);
-    if (instrEl) instrEl.textContent = '👁️ الخطوة 1: انظر للكاميرا وارمش بعينيك مرة واحدة...';
-
-    this._livenessTimer = setInterval(async () => {
-      if (this._livenessBusy) return;
-      if (!video || video.paused || video.ended || !cameraStream) return;
-
-      this._livenessBusy = true;
-      try {
-        const currGray = FaceService.grabTinyGrayFrame(video);
-        if (prevGray && currGray) {
-          const motion = FaceService.computeFrameMotion(prevGray, currGray);
-          if (motion >= 1.2) motionFrames++;
-        }
-        prevGray = currGray;
-
-        const res = await FaceService.detectLivenessFrame(video);
-        if (!res || !res.valid) {
-          frontHoldFrames = 0;
-          if (ovalEl) {
-            ovalEl.className = 'w-44 h-52 rounded-[50%] border-2 border-dashed border-amber-400/90 shadow-[0_0_20px_rgba(245,158,11,0.35)] transition-all duration-200';
-          }
-          if (instrEl) {
-            instrEl.textContent = (res && res.message) ? res.message : 'ضع وجهك بوضوح داخل الإطار...';
-          }
-          return;
-        }
-
-        if (ovalEl) {
-          ovalEl.className = 'w-44 h-52 rounded-[50%] border-2 border-emerald-400 shadow-[0_0_22px_rgba(16,185,129,0.45)] transition-all duration-200';
-        }
-
-        if (phase === 'blink') {
-          if (res.avgEAR >= 0.205) {
-            sawOpenEyes = true;
-            if (res.avgEAR > maxEAR) maxEAR = res.avgEAR;
-          }
-          const earDrop = maxEAR - res.avgEAR;
-          if (sawOpenEyes && (res.avgEAR <= 0.185 || earDrop >= 0.042)) {
-            blinkDipSeen = true;
-          }
-          if (blinkDipSeen && res.avgEAR >= 0.195) {
-            phase = 'challenge';
-            this.updateLivenessStepBadges('challenge', randomChallenge);
-            if (typeof navigator !== 'undefined' && navigator.vibrate) {
-              try { navigator.vibrate(35); } catch (_) {}
-            }
-          } else {
-            if (instrEl) instrEl.textContent = '👁️ الخطوة 1: انظر للكاميرا وارمش بعينيك مرة واحدة...';
-          }
-        } else if (phase === 'challenge') {
-          let challengePassed = false;
-          if (randomChallenge === 'right') {
-            if (instrEl) instrEl.textContent = '👉 الخطوة 2: أدر رأسك قليلاً لليمين...';
-            challengePassed = res.pose === 'right';
-          } else if (randomChallenge === 'left') {
-            if (instrEl) instrEl.textContent = '👈 الخطوة 2: أدر رأسك قليلاً لليسار...';
-            challengePassed = res.pose === 'left';
-          } else {
-            if (instrEl) instrEl.textContent = '😮 الخطوة 2: افتح فمك قليلاً (ابتسامة واضحة)...';
-            challengePassed = res.mar >= 0.27;
-          }
-
-          if (challengePassed && motionFrames >= 2) {
-            phase = 'capture';
-            frontHoldFrames = 0;
-            this.updateLivenessStepBadges('capture', randomChallenge);
-            if (typeof navigator !== 'undefined' && navigator.vibrate) {
-              try { navigator.vibrate(35); } catch (_) {}
-            }
-          }
-        } else if (phase === 'capture') {
-          if (instrEl) instrEl.textContent = '📸 الخطوة 3: انظر مباشرة للأمام للالتقاط التلقائي...';
-          if (res.pose === 'front' && res.avgEAR >= 0.19) {
-            frontHoldFrames++;
-            if (frontHoldFrames >= 2) {
-              this.livenessVerified = true;
-              this.stopAttendanceLivenessLoop();
-              await this.takeSnapshot();
-            }
-          } else {
-            frontHoldFrames = 0;
-          }
-        }
-      } finally {
-        this._livenessBusy = false;
-      }
-    }, 140);
   },
 
   stopCameraStream() {
@@ -1428,7 +1266,6 @@ const EmployeeUI = {
   retakeSnapshot() {
     capturedPhotoData = null;
     this.currentAttendanceDescriptor = null;
-    this.livenessVerified = false;
     this.setCameraVerificationOverlay('hide');
     const faceStatusEl = document.getElementById('camera-face-status');
     if (faceStatusEl) {
@@ -1443,11 +1280,63 @@ const EmployeeUI = {
 
     if (previewImg) previewImg.classList.add('hidden');
     if (video) video.classList.remove('hidden');
-    if (snapshotBtn) snapshotBtn.classList.add('hidden');
+    if (snapshotBtn) snapshotBtn.classList.remove('hidden');
     if (retakeBtn) retakeBtn.classList.add('hidden');
     if (confirmBtn) confirmBtn.classList.add('hidden');
 
     this.startCameraStream();
+  },
+
+  handleFallbackFile(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = async () => {
+        const maxDim = 640;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) {
+            h = Math.round((h * maxDim) / w);
+            w = maxDim;
+          } else {
+            w = Math.round((w * maxDim) / h);
+            h = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        capturedPhotoData = canvas.toDataURL('image/jpeg', 0.70);
+
+        const previewImg = document.getElementById('camera-preview-img');
+        const video = document.getElementById('camera-video');
+        const snapshotBtn = document.getElementById('camera-snap-btn');
+        const retakeBtn = document.getElementById('camera-retake-btn');
+        const confirmBtn = document.getElementById('camera-confirm-btn');
+
+        if (video) video.classList.add('hidden');
+        if (previewImg) {
+          previewImg.src = capturedPhotoData;
+          previewImg.classList.remove('hidden');
+        }
+        if (snapshotBtn) snapshotBtn.classList.add('hidden');
+        if (retakeBtn) retakeBtn.classList.remove('hidden');
+        if (confirmBtn) {
+          confirmBtn.classList.remove('hidden');
+        }
+        if (window.lucide) lucide.createIcons();
+
+        await this.verifyFaceForAttendance(canvas);
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
   },
 
   setCameraVerificationOverlay(type, text = '') {
@@ -1605,8 +1494,7 @@ const EmployeeUI = {
           acc,
           capturedPhotoData,
           this.selectedShiftId || null,
-          this.currentAttendanceDescriptor || null,
-          this.livenessVerified === true
+          this.currentAttendanceDescriptor || null
         );
         showToast(res.message, 'success');
       } else {
@@ -1615,8 +1503,7 @@ const EmployeeUI = {
           lng,
           acc,
           capturedPhotoData,
-          this.currentAttendanceDescriptor || null,
-          this.livenessVerified === true
+          this.currentAttendanceDescriptor || null
         );
         showToast(res.message, 'success');
       }

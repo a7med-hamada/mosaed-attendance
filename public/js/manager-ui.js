@@ -997,7 +997,7 @@ const ManagerUI = {
                     </span>
                   ` : (e.today_status ? getStatusBadge(e.today_status) : (e.role === 'manager' ? '<span class="text-purple-500 font-semibold text-[11px]">فريق الإدارة</span>' : '<span class="text-slate-400 text-[11px]">لم يسجل اليوم بعد</span>'))}
                 </div>
-                <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                <div>
                   ${e.has_face_enrolled ? `
                     <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20" title="تم تسجيل بصمة الوجه في: ${e.face_enrolled_at || ''}">
                       <i data-lucide="scan-face" class="w-3.5 h-3.5"></i>
@@ -1009,12 +1009,6 @@ const ManagerUI = {
                       <span>بدون بصمة</span>
                     </span>
                   `}
-                  ${e.has_bound_device ? `
-                    <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20" title="مربوط بجهاز: ${e.bound_device_info || ''}">
-                      <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
-                      <span>جهاز موثّق</span>
-                    </span>
-                  ` : ''}
                 </div>
               </div>
             </div>
@@ -1047,14 +1041,6 @@ const ManagerUI = {
                     class="p-2 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 text-blue-600 dark:text-blue-400 transition-colors"
                     title="إعادة تعيين بصمة الوجه">
                     <i data-lucide="scan-face" class="w-3.5 h-3.5"></i>
-                  </button>
-                ` : ''}
-
-                ${e.has_bound_device ? `
-                  <button onclick="ManagerUI.resetEmployeeDevice(${e.id}, '${e.full_name ? e.full_name.replace(/'/g, "\\'") : ''}')"
-                    class="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 transition-colors"
-                    title="فك ربط الجهاز (${e.bound_device_info || 'جهاز مسجل'})">
-                    <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
                   </button>
                 ` : ''}
 
@@ -1295,17 +1281,6 @@ const ManagerUI = {
     try {
       await API.resetEmployeeFace(id);
       showToast('تمت إعادة تعيين بصمة وجه الموظف بنجاح', 'success');
-      this.loadEmployeesTable();
-    } catch (err) {
-      showToast(err.message, 'danger');
-    }
-  },
-
-  async resetEmployeeDevice(id, name) {
-    if (!(await showAppConfirm('فك ربط الجهاز', `هل أنت متأكد من فك ربط الجهاز المسجل للموظف "${name}"؟ سيتم ربط جهازه الجديد تلقائياً في المرة القادمة التي يسجل فيها الحضور.`, 'warning'))) return;
-    try {
-      const res = await API.resetEmployeeDevice(id);
-      showToast(res.message || 'تم فك ربط جهاز الموظف بنجاح', 'success');
       this.loadEmployeesTable();
     } catch (err) {
       showToast(err.message, 'danger');
@@ -4426,19 +4401,11 @@ const ManagerUI = {
                 </div>
               </label>
 
-              <label class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 cursor-pointer">
+              <label class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 cursor-pointer md:col-span-2">
                 <input type="checkbox" id="rule-auto-mark-absences" class="rounded text-blue-600 focus:ring-blue-500 w-4 h-4" />
                 <div>
                   <span class="font-bold text-slate-800 dark:text-slate-200 block">التسجيل التلقائي للغياب عند عدم تسجيل الحضور</span>
                   <span class="text-[11px] text-slate-500">يُسجّل غياباً تلقائياً لأي موظف لم يحضر في يوم العمل (في نظام الوردية الواحدة أو الورديتين) ما لم يكن لديه إجازة أو إذن غياب معتمد</span>
-                </div>
-              </label>
-
-              <label class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 cursor-pointer">
-                <input type="checkbox" id="rule-device-binding" class="rounded text-blue-600 focus:ring-blue-500 w-4 h-4" />
-                <div>
-                  <span class="font-bold text-slate-800 dark:text-slate-200 block">ربط حضور الموظف بجهازه الشخصي</span>
-                  <span class="text-[11px] text-slate-500">منع تسجيل حضور موظف من هاتف زميله (مع إمكانية فك الربط من صفحة الموظفين)</span>
                 </div>
               </label>
             </div>
@@ -4752,8 +4719,6 @@ const ManagerUI = {
       document.getElementById('rule-suspicious-ip').checked = s.suspicious_ip_detection === '1';
       const autoAbsEl = document.getElementById('rule-auto-mark-absences');
       if (autoAbsEl) autoAbsEl.checked = s.auto_mark_absences !== '0';
-      const devBindEl = document.getElementById('rule-device-binding');
-      if (devBindEl) devBindEl.checked = s.device_binding_enabled !== '0';
       document.getElementById('rule-enable-deductions').checked = s.enable_salary_deductions === '1';
       document.getElementById('rule-absence-rate').value = s.deduction_absence_rate || '100';
       document.getElementById('rule-half-day-rate').value = s.deduction_half_day_rate || '50';
@@ -4922,7 +4887,6 @@ const ManagerUI = {
       require_checkout_photo: document.getElementById('rule-req-checkout-photo').checked ? '1' : '0',
       suspicious_ip_detection: document.getElementById('rule-suspicious-ip').checked ? '1' : '0',
       auto_mark_absences: (document.getElementById('rule-auto-mark-absences') && !document.getElementById('rule-auto-mark-absences').checked) ? '0' : '1',
-      device_binding_enabled: (document.getElementById('rule-device-binding') && !document.getElementById('rule-device-binding').checked) ? '0' : '1',
       enable_salary_deductions: document.getElementById('rule-enable-deductions').checked ? '1' : '0',
       deduction_absence_rate: document.getElementById('rule-absence-rate').value || '100',
       deduction_half_day_rate: document.getElementById('rule-half-day-rate').value || '50',

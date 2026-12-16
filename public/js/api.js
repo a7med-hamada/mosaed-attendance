@@ -31,35 +31,6 @@ const API = {
     }
   },
 
-  getDeviceId() {
-    let id = localStorage.getItem('wf_device_id');
-    if (!id) {
-      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-        id = crypto.randomUUID();
-      } else {
-        id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 12);
-      }
-      localStorage.setItem('wf_device_id', id);
-    }
-    return id;
-  },
-
-  getDeviceInfo() {
-    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
-    let os = 'Browser';
-    if (/Android/i.test(ua)) os = 'Android';
-    else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
-    else if (/Windows/i.test(ua)) os = 'Windows';
-    else if (/Mac OS/i.test(ua)) os = 'macOS';
-    else if (/Linux/i.test(ua)) os = 'Linux';
-    let browser = 'Web';
-    if (/Edg\//i.test(ua)) browser = 'Edge';
-    else if (/Chrome\//i.test(ua)) browser = 'Chrome';
-    else if (/Firefox\//i.test(ua)) browser = 'Firefox';
-    else if (/Safari\//i.test(ua)) browser = 'Safari';
-    return `${os} / ${browser}`;
-  },
-
   async request(endpoint, options = {}) {
     const headers = options.headers || {};
     const token = this.getToken();
@@ -67,8 +38,6 @@ const API = {
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
-    headers['X-Device-Id'] = this.getDeviceId();
-    headers['X-Device-Info'] = this.getDeviceInfo();
 
     if (!(options.body instanceof FormData) && options.body && typeof options.body === 'object') {
       headers['Content-Type'] = 'application/json';
@@ -185,8 +154,8 @@ const API = {
   },
 
   // Attendance
-  checkIn(latitude, longitude, accuracy, photo, shift_id = null, face_descriptor = null, liveness_verified = false) {
-    const body = { latitude, longitude, accuracy, photo, liveness_verified: !!liveness_verified };
+  checkIn(latitude, longitude, accuracy, photo, shift_id = null, face_descriptor = null) {
+    const body = { latitude, longitude, accuracy, photo };
     if (shift_id) body.shift_id = shift_id;
     if (face_descriptor) body.face_descriptor = face_descriptor;
     return this.request('/attendance/check-in', {
@@ -195,8 +164,8 @@ const API = {
     });
   },
 
-  checkOut(latitude, longitude, accuracy, photo, face_descriptor = null, liveness_verified = false) {
-    const body = { latitude, longitude, accuracy, photo, liveness_verified: !!liveness_verified };
+  checkOut(latitude, longitude, accuracy, photo, face_descriptor = null) {
+    const body = { latitude, longitude, accuracy, photo };
     if (face_descriptor) body.face_descriptor = face_descriptor;
     return this.request('/attendance/check-out', {
       method: 'POST',
@@ -308,12 +277,6 @@ const API = {
 
   resetEmployeeFace(id) {
     return this.request(`/employees/${id}/reset-face`, {
-      method: 'POST'
-    });
-  },
-
-  resetEmployeeDevice(id) {
-    return this.request(`/employees/${id}/reset-device`, {
       method: 'POST'
     });
   },

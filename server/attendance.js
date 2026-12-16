@@ -33,86 +33,6 @@ function getCompanySettingsMap() {
   }
 }
 
-/**
- * Enforce single-device binding per employee when device_binding_enabled !== '0'.
- * Auto-binds on first check-in/out, and blocks attempts from any other device until manager resets it.
- */
-function verifyOrBindEmployeeDevice({ empUser, userObj, req }) {
-  if (!userObj || userObj.role !== 'employee') {
-    return { allowed: true };
-  }
-  const settings = getCompanySettingsMap();
-  if (settings['device_binding_enabled'] === '0') {
-    return { allowed: true };
-  }
-
-  const deviceId = String(req.headers['x-device-id'] || (req.body && req.body.device_id) || '').trim();
-  const deviceInfo = String(req.headers['x-device-info'] || (req.body && req.body.device_info) || req.headers['user-agent'] || 'جهاز متصفح').trim().slice(0, 180);
-
-  if (!deviceId || deviceId.length < 8) {
-    return {
-      allowed: false,
-      status: 400,
-      error: 'تعذر التحقق من بصمة الجهاز. يرجى فتح التطبيق من المتصفح الأساسي مع السماح بالتخزين المحلي.'
-    };
-  }
-
-  if (!empUser.bound_device_id) {
-    db.prepare(`
-      UPDATE users SET
-        bound_device_id = ?,
-        bound_device_info = ?,
-        bound_device_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-    `).run(deviceId, deviceInfo, userObj.id);
-    empUser.bound_device_id = deviceId;
-    empUser.bound_device_info = deviceInfo;
-
-    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
-    logAudit(
-      userObj.id,
-      userObj.full_name,
-      'DEVICE_AUTO_BOUND',
-      'users',
-      userObj.id,
-      null,
-      { deviceInfo },
-      `ربط الحساب تلقائياً بجهاز الموظف (${deviceInfo})`,
-      clientIp
-    );
-    return { allowed: true, newlyBound: true, deviceInfo };
-  }
-
-  if (empUser.bound_device_id !== deviceId) {
-    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
-    logAudit(
-      userObj.id,
-      userObj.full_name,
-      'ATTEMPT_FROM_UNBOUND_DEVICE',
-      'users',
-      userObj.id,
-      { bound_device_info: empUser.bound_device_info },
-      { attempted_device_info: deviceInfo },
-      `محاولة تسجيل حضور/انصراف من جهاز مختلف (${deviceInfo})`,
-      clientIp
-    );
-    createNotification(
-      null,
-      'محاولة تسجيل من جهاز آخر 🚫',
-      `حاول الموظف ${userObj.full_name} تسجيل الحضور من جهاز غير الجهاز المربوط بحسابه (${empUser.bound_device_info || 'جهاز مسجل'}).`,
-      'danger'
-    );
-    return {
-      allowed: false,
-      status: 403,
-      deviceMismatch: true,
-      error: `هذا الحساب مرتبط بجهاز آخر (${empUser.bound_device_info || 'جهاز مسجل'}). لا يمكن تسجيل الحضور من جهاز زميل أو جهاز جديد إلا بعد فك ربط الجهاز من قِبل المدير.`
-    };
-  }
-
-  return { allowed: true, deviceInfo };
-}
-
 // Calculate overtime minutes and proportional amount based on company policy
 function calculateOvertime(checkInTime, checkOutTime, schedStart, schedEnd, settings) {
   if (!settings) {
@@ -577,19 +497,10 @@ router.post('/check-in', authenticateToken, async (req, res) => {
     const { latitude, longitude, accuracy } = req.body;
     const photo = req.body.photo || req.body.photo_data;
 
-    // Lookup employee's manager, assigned shift, device binding, and biometric face descriptor
-    const empUser = db.prepare('SELECT manager_id, schedule_id, shift_id, face_descriptor, bound_device_id, bound_device_info FROM users WHERE id = ?').get(employeeId);
+    // Lookup employee's manager, assigned shift, and biometric face descriptor
+    const empUser = db.prepare('SELECT manager_id, schedule_id, shift_id, face_descriptor FROM users WHERE id = ?').get(employeeId);
     const isManagerSelf = req.user.role === 'manager';
     const managerId = isManagerSelf ? req.user.id : (empUser ? (empUser.manager_id || 1) : 1);
-
-    const deviceCheck = verifyOrBindEmployeeDevice({ empUser, userObj: req.user, req });
-    if (!deviceCheck.allowed) {
-      return res.status(deviceCheck.status || 403).json({
-        success: false,
-        deviceMismatch: !!deviceCheck.deviceMismatch,
-        error: deviceCheck.error
-      });
-    }
 
     // Get active workplace location & allowed radius for this manager
     let workplace = db.prepare(`SELECT * FROM workplaces WHERE manager_id = ? AND is_configured = 1 LIMIT 1`).get(managerId);
@@ -639,13 +550,6 @@ router.post('/check-in', authenticateToken, async (req, res) => {
 
     // Biometric Face ID Verification (if employee has enrolled face)
     if (empUser && empUser.face_descriptor) {
-      if (req.body.liveness_verified !== true) {
-        return res.status(400).json({
-          success: false,
-          livenessRequired: true,
-          error: 'يجب اجتياز فحص الحيوية المباشر عبر الكاميرا الحية (رمشة عين + حركة رأس) لمنع استخدام الصور الثابتة.'
-        });
-      }
       try {
         const registeredDesc = typeof empUser.face_descriptor === 'string' ? JSON.parse(empUser.face_descriptor) : empUser.face_descriptor;
         if (registeredDesc && Array.isArray(registeredDesc) && registeredDesc.length === 128) {
@@ -1060,18 +964,9 @@ router.post('/check-out', authenticateToken, (req, res) => {
       return res.status(400).json({ success: false, error: `تم تسجيل الانصراف مسبقاً لهذا اليوم في الساعة ${record.check_out_time}` });
     }
 
-    const empUser = db.prepare('SELECT manager_id, shift_id, face_descriptor, bound_device_id, bound_device_info FROM users WHERE id = ?').get(employeeId);
+    const empUser = db.prepare('SELECT manager_id, shift_id, face_descriptor FROM users WHERE id = ?').get(employeeId);
     const isManagerSelf = req.user.role === 'manager';
     const managerId = isManagerSelf ? req.user.id : (empUser ? (empUser.manager_id || 1) : 1);
-
-    const deviceCheck = verifyOrBindEmployeeDevice({ empUser, userObj: req.user, req });
-    if (!deviceCheck.allowed) {
-      return res.status(deviceCheck.status || 403).json({
-        success: false,
-        deviceMismatch: !!deviceCheck.deviceMismatch,
-        error: deviceCheck.error
-      });
-    }
     let workplace = db.prepare(`SELECT * FROM workplaces WHERE manager_id = ? AND is_configured = 1 LIMIT 1`).get(managerId);
     if (!workplace && (managerId === 1 || isManagerSelf)) {
       workplace = db.prepare(`SELECT * FROM workplaces WHERE id = 1 AND is_configured = 1 LIMIT 1`).get();
@@ -1102,15 +997,6 @@ router.post('/check-out', authenticateToken, (req, res) => {
     }
 
     // Biometric Face ID Verification on checkout if photo and registered descriptor exist
-    if (photo && empUser && empUser.face_descriptor) {
-      if (req.body.liveness_verified !== true) {
-        return res.status(400).json({
-          success: false,
-          livenessRequired: true,
-          error: 'يجب اجتياز فحص الحيوية المباشر عبر الكاميرا الحية (رمشة عين + حركة رأس) لمنع استخدام الصور الثابتة.'
-        });
-      }
-    }
     if (photo && empUser && empUser.face_descriptor && req.body.face_descriptor) {
       try {
         const registeredDesc = typeof empUser.face_descriptor === 'string' ? JSON.parse(empUser.face_descriptor) : empUser.face_descriptor;

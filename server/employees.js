@@ -31,9 +31,7 @@ router.get('/', authenticateToken, requireManager, (req, res) => {
       SELECT
         u.id, u.employee_code, u.full_name, u.email, u.role, u.department_id, u.manager_id, u.parent_manager_id,
         u.job_title, u.phone, u.hire_date, u.base_salary, u.schedule_id, u.shift_id, u.is_active, u.payout_method, u.payout_account_number, u.payout_provider_name, u.payout_notes,
-        u.profile_photo, (u.face_descriptor IS NOT NULL) as has_face_enrolled, u.face_enrolled_at,
-        (u.bound_device_id IS NOT NULL) as has_bound_device, u.bound_device_info, u.bound_device_at,
-        u.created_at,
+        u.profile_photo, (u.face_descriptor IS NOT NULL) as has_face_enrolled, u.face_enrolled_at, u.created_at,
         d.name as department_name,
         s.name as schedule_name, s.start_time, s.end_time,
         cs.name as shift_name,
@@ -797,52 +795,6 @@ router.post('/:id/reset-face', authenticateToken, requireManager, (req, res) => 
   } catch (err) {
     console.error('Reset face error:', err);
     res.status(500).json({ success: false, error: 'فشل في إعادة تعيين بصمة الوجه' });
-  }
-});
-
-// POST /api/employees/:id/reset-device (Manager unbinds employee's bound device)
-router.post('/:id/reset-device', authenticateToken, requireManager, (req, res) => {
-  try {
-    const targetId = parseInt(req.params.id, 10);
-    const managerId = req.user.manager_id || req.user.id;
-
-    const emp = db.prepare('SELECT id, full_name, manager_id, bound_device_info FROM users WHERE id = ?').get(targetId);
-    if (!emp) {
-      return res.status(404).json({ success: false, error: 'الموظف غير موجود' });
-    }
-
-    if (!isManagedEmployee(managerId, targetId)) {
-      return res.status(403).json({ success: false, error: 'غير مصرح بتعديل موظف تابع لجهة أخرى' });
-    }
-
-    db.prepare(`
-      UPDATE users SET
-        bound_device_id = NULL,
-        bound_device_info = NULL,
-        bound_device_at = NULL
-      WHERE id = ?
-    `).run(targetId);
-
-    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
-    logAudit(
-      req.user.id,
-      req.user.full_name,
-      'RESET_EMPLOYEE_DEVICE',
-      'users',
-      targetId,
-      { bound_device_info: emp.bound_device_info },
-      null,
-      `فك ربط الجهاز للموظف ${emp.full_name}`,
-      clientIp
-    );
-
-    res.json({
-      success: true,
-      message: `تم فك ربط الجهاز للموظف ${emp.full_name} بنجاح؛ سيتم ربط جهازه الجديد تلقائياً عند تسجيل الحضور القادم.`
-    });
-  } catch (err) {
-    console.error('Reset device error:', err);
-    res.status(500).json({ success: false, error: 'فشل في فك ربط الجهاز' });
   }
 });
 

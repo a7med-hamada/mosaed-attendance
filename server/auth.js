@@ -430,7 +430,6 @@ router.get('/me', authenticateToken, (req, res) => {
              u.job_title, u.phone, u.hire_date, u.base_salary, u.schedule_id, u.is_active, u.profile_photo,
              u.payout_method, u.payout_account_number, u.payout_provider_name, u.payout_notes,
              u.face_descriptor, u.face_photo, u.face_enrolled_at,
-             (u.bound_device_id IS NOT NULL) as has_bound_device, u.bound_device_info, u.bound_device_at,
              u.payout_method, u.payout_account_number, u.payout_provider_name, u.payout_notes,
              d.name as department_name,
              s.name as schedule_name, s.start_time, s.end_time, s.grace_period_minutes, s.half_day_threshold, s.absence_threshold, s.working_days

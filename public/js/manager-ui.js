@@ -997,7 +997,7 @@ const ManagerUI = {
                     </span>
                   ` : (e.today_status ? getStatusBadge(e.today_status) : (e.role === 'manager' ? '<span class="text-purple-500 font-semibold text-[11px]">فريق الإدارة</span>' : '<span class="text-slate-400 text-[11px]">لم يسجل اليوم بعد</span>'))}
                 </div>
-                <div>
+                <div class="flex items-center gap-1.5 flex-wrap justify-end">
                   ${e.has_face_enrolled ? `
                     <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20" title="تم تسجيل بصمة الوجه في: ${e.face_enrolled_at || ''}">
                       <i data-lucide="scan-face" class="w-3.5 h-3.5"></i>
@@ -1009,6 +1009,12 @@ const ManagerUI = {
                       <span>بدون بصمة</span>
                     </span>
                   `}
+                  ${e.has_bound_device ? `
+                    <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20" title="مربوط بجهاز: ${e.bound_device_info || ''}">
+                      <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+                      <span>جهاز موثّق</span>
+                    </span>
+                  ` : ''}
                 </div>
               </div>
             </div>
@@ -1041,6 +1047,14 @@ const ManagerUI = {
                     class="p-2 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 text-blue-600 dark:text-blue-400 transition-colors"
                     title="إعادة تعيين بصمة الوجه">
                     <i data-lucide="scan-face" class="w-3.5 h-3.5"></i>
+                  </button>
+                ` : ''}
+
+                ${e.has_bound_device ? `
+                  <button onclick="ManagerUI.resetEmployeeDevice(${e.id}, '${e.full_name ? e.full_name.replace(/'/g, "\\'") : ''}')"
+                    class="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 transition-colors"
+                    title="فك ربط الجهاز (${e.bound_device_info || 'جهاز مسجل'})">
+                    <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
                   </button>
                 ` : ''}
 
@@ -1281,6 +1295,17 @@ const ManagerUI = {
     try {
       await API.resetEmployeeFace(id);
       showToast('تمت إعادة تعيين بصمة وجه الموظف بنجاح', 'success');
+      this.loadEmployeesTable();
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  },
+
+  async resetEmployeeDevice(id, name) {
+    if (!(await showAppConfirm('فك ربط الجهاز', `هل أنت متأكد من فك ربط الجهاز المسجل للموظف "${name}"؟ سيتم ربط جهازه الجديد تلقائياً في المرة القادمة التي يسجل فيها الحضور.`, 'warning'))) return;
+    try {
+      const res = await API.resetEmployeeDevice(id);
+      showToast(res.message || 'تم فك ربط جهاز الموظف بنجاح', 'success');
       this.loadEmployeesTable();
     } catch (err) {
       showToast(err.message, 'danger');
@@ -3171,22 +3196,23 @@ const ManagerUI = {
                 </select>
               </div>
               <div class="pt-4 md:pt-0 flex items-center gap-1.5 flex-wrap">
-                <button onclick="ManagerUI.loadRecordsToEdit()" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm transition-all">
-                  <i data-lucide="search" class="w-3.5 h-3.5"></i> بحث وفلترة
+                <button id="filter-edit-search-btn" onclick="ManagerUI.loadRecordsToEdit()" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm transition-all disabled:opacity-60">
+                  <i data-lucide="search" class="w-3.5 h-3.5"></i> <span>بحث وفلترة</span>
                 </button>
-                <button onclick="ManagerUI.showAllRecordsToEdit()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 transition-all" title="عرض كل الأيام المسجلة بالنظام">
-                  <i data-lucide="calendar" class="w-3.5 h-3.5 text-blue-500"></i> عرض كل الأيام
+                <button id="filter-edit-all-btn" onclick="ManagerUI.showAllRecordsToEdit()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 transition-all disabled:opacity-60" title="عرض كل الأيام المسجلة بالنظام">
+                  <i data-lucide="calendar" class="w-3.5 h-3.5 text-blue-500"></i> <span>عرض كل الأيام</span>
                 </button>
-                <button onclick="ManagerUI.setFilterTodayToEdit()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 transition-all">
-                  اليوم فقط
+                <button id="filter-edit-today-btn" onclick="ManagerUI.setFilterTodayToEdit()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 transition-all disabled:opacity-60">
+                  <span>اليوم فقط</span>
                 </button>
               </div>
             </div>
           </div>
 
           <div id="records-to-edit-table-container">
-            <div class="p-12 text-center text-slate-400 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800">
-              جاري تحميل السجلات...
+            <div class="p-12 text-center text-slate-400 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center gap-3">
+              <div class="w-7 h-7 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+              <span class="text-xs font-bold">جاري تحميل السجلات...</span>
             </div>
           </div>
         </div>
@@ -3205,7 +3231,10 @@ const ManagerUI = {
     if (!pwdInput || !pwdInput.value) return;
 
     if (errEl) errEl.classList.add('hidden');
-    if (btn) btn.disabled = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<div class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> <span>جاري تأكيد الهوية والدخول...</span>`;
+    }
 
     try {
       const res = await API.verifyPassword(pwdInput.value);
@@ -3223,7 +3252,12 @@ const ManagerUI = {
       }
       showToast(err.message || 'كلمة المرور غير صحيحة', 'danger');
     } finally {
-      if (btn) btn.disabled = false;
+      const btnNow = document.getElementById('mgr-adjust-submit-btn');
+      if (btnNow) {
+        btnNow.disabled = false;
+        btnNow.innerHTML = `<i data-lucide="unlock" class="w-4 h-4"></i> تأكيد الهوية والدخول`;
+        if (window.lucide) lucide.createIcons();
+      }
     }
   },
 
@@ -3411,7 +3445,10 @@ const ManagerUI = {
     }
 
     const btn = document.getElementById('batch-att-submit-btn');
-    if (btn) btn.disabled = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<div class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> <span>جاري الحفظ والتوثيق...</span>`;
+    }
 
     try {
       const res = await API.batchManualAttendance(items);
@@ -3421,14 +3458,24 @@ const ManagerUI = {
     } catch (err) {
       showToast(err.message || 'فشل في حفظ سجلات الحضور', 'danger');
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i data-lucide="check-check" class="w-4 h-4"></i> حفظ وتوثيق كافة السجلات دفعة واحدة`;
+        if (window.lucide) lucide.createIcons();
+      }
     }
   },
 
-  async deleteAttendanceRecord(recordId, employeeName, date) {
+  async deleteAttendanceRecord(recordId, employeeName, date, btnEl = null) {
     if (!(await showAppConfirm('حذف سجل حضور', `هل أنت متأكد من حذف سجل حضور "${employeeName}" ليوم ${date}؟\nسيتم حذف السجل وتوثيق العملية في سجل العمليات الرقابي.`, 'warning'))) {
       return;
     }
+
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.innerHTML = `<div class="w-3.5 h-3.5 border-2 border-rose-500 border-t-transparent rounded-full animate-spin"></div> <span>جاري الحذف...</span>`;
+    }
+    showToast('جاري حذف السجل وتحديث البيانات...', 'info');
 
     try {
       const res = await API.deleteAttendance(recordId);
@@ -3436,6 +3483,11 @@ const ManagerUI = {
       await this.loadRecordsToEdit();
     } catch (err) {
       showToast(err.message || 'فشل في حذف السجل', 'danger');
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.innerHTML = `<i data-lucide="trash-2" class="w-3.5 h-3.5"></i> <span>حذف</span>`;
+        if (window.lucide) lucide.createIcons();
+      }
     }
   },
 
@@ -3445,8 +3497,15 @@ const ManagerUI = {
 
     const dateVal = document.getElementById('filter-edit-date')?.value;
     const empVal = document.getElementById('filter-edit-emp')?.value;
+    const filterBtns = ['filter-edit-search-btn', 'filter-edit-all-btn', 'filter-edit-today-btn'].map(id => document.getElementById(id)).filter(Boolean);
+    filterBtns.forEach(b => { b.disabled = true; });
 
-    container.innerHTML = `<div class="p-8 text-center text-slate-400">جاري تحميل السجلات...</div>`;
+    container.innerHTML = `
+      <div class="p-10 text-center text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center gap-3">
+        <div class="w-7 h-7 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+        <span class="text-xs font-bold">جاري تحميل وتحديث السجلات...</span>
+      </div>
+    `;
 
     try {
       const params = {};
@@ -3555,8 +3614,8 @@ const ManagerUI = {
                             <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
                             <span>تعديل</span>
                           </button>
-                          <button onclick="ManagerUI.deleteAttendanceRecord(${r.id}, '${safeName}', '${r.date}')"
-                            class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold inline-flex items-center gap-1 transition-all" title="حذف السجل نهائياً">
+                          <button onclick="ManagerUI.deleteAttendanceRecord(${r.id}, '${safeName}', '${r.date}', this)"
+                            class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold inline-flex items-center gap-1 transition-all disabled:opacity-60" title="حذف السجل نهائياً">
                             <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                             <span>حذف</span>
                           </button>
@@ -3575,6 +3634,8 @@ const ManagerUI = {
     } catch (err) {
       console.error('Error loading records to edit:', err);
       container.innerHTML = `<div class="p-8 text-center text-rose-500 font-bold">فشل في تحميل السجلات: ${err.message}</div>`;
+    } finally {
+      filterBtns.forEach(b => { b.disabled = false; });
     }
   },
 
@@ -3762,7 +3823,10 @@ const ManagerUI = {
     }
 
     const btn = document.getElementById('edit-rec-save-btn');
-    if (btn) btn.disabled = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<div class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin inline-block align-middle ml-1.5"></div> <span>جاري حفظ التعديل...</span>`;
+    }
 
     try {
       const res = await API.updateAttendance(recordId, {
@@ -3782,7 +3846,10 @@ const ManagerUI = {
     } catch (err) {
       showToast(err.message || 'فشل في تحديث سجل الحضور', 'danger');
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'حفظ التعديل وتحديث السجل';
+      }
     }
   },
 
@@ -4359,11 +4426,19 @@ const ManagerUI = {
                 </div>
               </label>
 
-              <label class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 cursor-pointer md:col-span-2">
+              <label class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 cursor-pointer">
                 <input type="checkbox" id="rule-auto-mark-absences" class="rounded text-blue-600 focus:ring-blue-500 w-4 h-4" />
                 <div>
                   <span class="font-bold text-slate-800 dark:text-slate-200 block">التسجيل التلقائي للغياب عند عدم تسجيل الحضور</span>
                   <span class="text-[11px] text-slate-500">يُسجّل غياباً تلقائياً لأي موظف لم يحضر في يوم العمل (في نظام الوردية الواحدة أو الورديتين) ما لم يكن لديه إجازة أو إذن غياب معتمد</span>
+                </div>
+              </label>
+
+              <label class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 cursor-pointer">
+                <input type="checkbox" id="rule-device-binding" class="rounded text-blue-600 focus:ring-blue-500 w-4 h-4" />
+                <div>
+                  <span class="font-bold text-slate-800 dark:text-slate-200 block">ربط حضور الموظف بجهازه الشخصي</span>
+                  <span class="text-[11px] text-slate-500">منع تسجيل حضور موظف من هاتف زميله (مع إمكانية فك الربط من صفحة الموظفين)</span>
                 </div>
               </label>
             </div>
@@ -4677,6 +4752,8 @@ const ManagerUI = {
       document.getElementById('rule-suspicious-ip').checked = s.suspicious_ip_detection === '1';
       const autoAbsEl = document.getElementById('rule-auto-mark-absences');
       if (autoAbsEl) autoAbsEl.checked = s.auto_mark_absences !== '0';
+      const devBindEl = document.getElementById('rule-device-binding');
+      if (devBindEl) devBindEl.checked = s.device_binding_enabled !== '0';
       document.getElementById('rule-enable-deductions').checked = s.enable_salary_deductions === '1';
       document.getElementById('rule-absence-rate').value = s.deduction_absence_rate || '100';
       document.getElementById('rule-half-day-rate').value = s.deduction_half_day_rate || '50';
@@ -4845,6 +4922,7 @@ const ManagerUI = {
       require_checkout_photo: document.getElementById('rule-req-checkout-photo').checked ? '1' : '0',
       suspicious_ip_detection: document.getElementById('rule-suspicious-ip').checked ? '1' : '0',
       auto_mark_absences: (document.getElementById('rule-auto-mark-absences') && !document.getElementById('rule-auto-mark-absences').checked) ? '0' : '1',
+      device_binding_enabled: (document.getElementById('rule-device-binding') && !document.getElementById('rule-device-binding').checked) ? '0' : '1',
       enable_salary_deductions: document.getElementById('rule-enable-deductions').checked ? '1' : '0',
       deduction_absence_rate: document.getElementById('rule-absence-rate').value || '100',
       deduction_half_day_rate: document.getElementById('rule-half-day-rate').value || '50',
@@ -8778,6 +8856,8 @@ const ManagerUI = {
   // WORK FROM HOME (العمل من المنزل - شغل من البيت)
   // ========================================================
   wfhEnabled: false,
+  wfhDeductionEnabled: false,
+  wfhDeductionAmount: 0,
   wfhSchedules: [],
   wfhDraftRows: [],
   wfhToday: '',
@@ -8796,7 +8876,10 @@ const ManagerUI = {
         </div>
 
         <div id="wfh-main-container" class="space-y-6">
-          <div class="p-8 text-center text-slate-400 text-xs">جاري تحميل إعدادات العمل من المنزل...</div>
+          <div class="p-8 text-center text-slate-400 text-xs flex flex-col items-center gap-2">
+            <div class="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+            <span>جاري تحميل إعدادات العمل من المنزل...</span>
+          </div>
         </div>
       </div>
     `;
@@ -8809,6 +8892,8 @@ const ManagerUI = {
       ]);
 
       this.wfhEnabled = !!wfhRes.enabled;
+      this.wfhDeductionEnabled = !!wfhRes.deduction_enabled;
+      this.wfhDeductionAmount = parseFloat(wfhRes.deduction_amount || '0') || 0;
       this.wfhSchedules = wfhRes.schedules || [];
       this.wfhToday = wfhRes.today || new Date().toISOString().split('T')[0];
       this.employeesList = (empRes.employees || []).filter(e => e.role === 'employee' && e.is_active !== 0);
@@ -8870,6 +8955,41 @@ const ManagerUI = {
           </p>
         </div>
       ` : `
+        <!-- Optional WFH Deduction Policy Card -->
+        <form onsubmit="ManagerUI.saveWfhDeductionSettings(event)" class="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 shadow-sm border border-slate-200 dark:border-slate-800 space-y-4 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div>
+              <h3 class="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                <i data-lucide="coins" class="w-4 h-4 text-amber-500"></i> خصم العمل من المنزل (اختياري)
+              </h3>
+              <p class="text-[11px] text-slate-500 mt-0.5">افتراضياً لا يُحتسب أي خصم أو غياب في أيام العمل من المنزل؛ يمكنك هنا تحديد خصم يومي ثابت للعمل من المنزل أو إغلاقه نهائياً</p>
+            </div>
+            <label class="inline-flex items-center gap-2 cursor-pointer px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <input type="checkbox" id="wfh-deduction-enabled" ${this.wfhDeductionEnabled ? 'checked' : ''} onchange="ManagerUI.toggleWfhDeductionInput(this.checked)"
+                class="w-4 h-4 rounded text-amber-600 focus:ring-amber-500" />
+              <span class="font-bold text-slate-800 dark:text-slate-200">تفعيل خصم العمل من المنزل</span>
+            </label>
+          </div>
+
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div class="w-full sm:max-w-xs">
+              <label class="block text-slate-600 dark:text-slate-300 font-bold mb-1">قيمة الخصم لليوم الواحد (ج.م):</label>
+              <div class="relative">
+                <input type="number" min="0" step="1" id="wfh-deduction-amount" value="${this.wfhDeductionAmount || 0}" ${!this.wfhDeductionEnabled ? 'disabled' : ''}
+                  class="w-full pl-12 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono font-bold text-xs text-slate-900 dark:text-white disabled:opacity-50" />
+                <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs">ج.م</span>
+              </div>
+              <span class="text-[10px] text-slate-400 mt-1 block">${this.wfhDeductionEnabled ? 'سيتم خصم هذا المبلغ في كل يوم عمل من المنزل' : 'متوقف حالياً (0 ج.م خصم)'}</span>
+            </div>
+
+            <button type="submit" id="wfh-deduction-save-btn"
+              class="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-sm flex items-center justify-center gap-1.5 transition-all disabled:opacity-60">
+              <i data-lucide="check" class="w-4 h-4"></i>
+              <span>حفظ إعدادات الخصم</span>
+            </button>
+          </div>
+        </form>
+
         <!-- Dynamic Schedule Builder Card -->
         <form onsubmit="ManagerUI.saveWfhDraftEntries(event)" class="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 shadow-sm border border-slate-200 dark:border-slate-800 space-y-4 text-xs">
           <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -8915,6 +9035,37 @@ const ManagerUI = {
       this.renderWfhScheduledList();
     }
     if (window.lucide) lucide.createIcons();
+  },
+
+  toggleWfhDeductionInput(checked) {
+    const inp = document.getElementById('wfh-deduction-amount');
+    if (inp) inp.disabled = !checked;
+  },
+
+  async saveWfhDeductionSettings(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const enabled = !!document.getElementById('wfh-deduction-enabled')?.checked;
+    const amount = parseFloat(document.getElementById('wfh-deduction-amount')?.value || '0') || 0;
+    const btn = document.getElementById('wfh-deduction-save-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<div class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> <span>جاري الحفظ...</span>`;
+    }
+    try {
+      const res = await API.updateWfhDeductionSettings({ enabled, amount });
+      this.wfhDeductionEnabled = !!res.deduction_enabled;
+      this.wfhDeductionAmount = parseFloat(res.deduction_amount || '0') || 0;
+      showToast(res.message || 'تم حفظ إعدادات الخصم بنجاح', 'success');
+      this.renderWorkFromHomeBody();
+    } catch (err) {
+      showToast(err.message || 'فشل في حفظ إعدادات الخصم', 'danger');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i data-lucide="check" class="w-4 h-4"></i> <span>حفظ إعدادات الخصم</span>`;
+        if (window.lucide) lucide.createIcons();
+      }
+    }
   },
 
   async toggleWorkFromHomeFeature(checked) {
@@ -9035,7 +9186,10 @@ const ManagerUI = {
     }
 
     const btn = document.getElementById('wfh-save-btn');
-    if (btn) btn.disabled = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<div class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> <span>جاري الحفظ...</span>`;
+    }
 
     try {
       const res = await API.saveWorkFromHomeEntries(rows);
@@ -9048,7 +9202,12 @@ const ManagerUI = {
     } catch (err) {
       showToast(err.message || 'فشل في حفظ أيام العمل من المنزل', 'danger');
     } finally {
-      if (btn) btn.disabled = false;
+      const btnNow = document.getElementById('wfh-save-btn');
+      if (btnNow) {
+        btnNow.disabled = false;
+        btnNow.innerHTML = `<i data-lucide="save" class="w-4 h-4"></i> <span>حفظ أيام العمل من المنزل</span>`;
+        if (window.lucide) lucide.createIcons();
+      }
     }
   },
 
@@ -9100,8 +9259,8 @@ const ManagerUI = {
                   </td>
                   <td class="py-3 px-4 text-center">${statusBadge}</td>
                   <td class="py-3 px-4 text-center">
-                    <button type="button" onclick="ManagerUI.deleteWfhSchedule(${item.id})"
-                      class="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-600 dark:text-rose-400 font-bold text-[11px] inline-flex items-center gap-1 transition-all">
+                    <button type="button" onclick="ManagerUI.deleteWfhSchedule(${item.id}, this)"
+                      class="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-600 dark:text-rose-400 font-bold text-[11px] inline-flex items-center gap-1 transition-all disabled:opacity-60">
                       <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> حذف
                     </button>
                   </td>
@@ -9115,15 +9274,23 @@ const ManagerUI = {
     if (window.lucide) lucide.createIcons();
   },
 
-  async deleteWfhSchedule(id) {
+  async deleteWfhSchedule(id, btnEl = null) {
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.innerHTML = `<div class="w-3.5 h-3.5 border-2 border-rose-500 border-t-transparent rounded-full animate-spin"></div> <span>جاري الحذف...</span>`;
+    }
     try {
       const res = await API.deleteWorkFromHomeEntry(id);
       showToast(res.message || 'تم حذف السجل بنجاح', 'info');
       this.wfhSchedules = (this.wfhSchedules || []).filter(s => s.id !== id);
-      this.renderWfhScheduledList();
       this.renderWorkFromHomeBody();
     } catch (err) {
       showToast(err.message || 'فشل في حذف السجل', 'danger');
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.innerHTML = `<i data-lucide="trash-2" class="w-3.5 h-3.5"></i> حذف`;
+        if (window.lucide) lucide.createIcons();
+      }
     }
   }
 };

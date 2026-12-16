@@ -1,4 +1,5 @@
 const { db, getCurrentMonthString, getTodayString } = require('./database');
+const { getEmployeeWorkFromHomeEntry, getWfhDeductionSettings } = require('./wfh');
 
 function getLeaveLabel(leave, absencePerm) {
   if (absencePerm) return 'إذن غياب معتمد';
@@ -163,6 +164,13 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
           WHERE employee_id = ? AND date = ? AND status = 'approved' AND permission_type IN ('absence', 'full_day')
         `).get(emp.id, dateStr) : null;
 
+        const wfhEntry = (!leave && !absencePerm) ? getEmployeeWorkFromHomeEntry(emp.id, dateStr) : null;
+        const wfhDed = wfhEntry ? getWfhDeductionSettings() : { enabled: false, amount: 0 };
+        const wfhDedAmt = (wfhDed.enabled && wfhDed.amount > 0) ? wfhDed.amount : 0;
+        const wfhNotes = wfhEntry
+          ? (wfhEntry.notes ? `عمل من المنزل - ${wfhEntry.notes}` : 'عمل من المنزل')
+          : 'عمل من المنزل';
+
         const existing = db.prepare(`
           SELECT id, status, estimated_deduction, check_in_time
           FROM attendance_records
@@ -178,6 +186,14 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
                 shift_id, shift_name, worked_hours, estimated_deduction, verification_status, notes
               ) VALUES (?, ?, 'On Leave', ?, ?, ?, ?, 0, 0, 'approved_leave', ?)
             `).run(emp.id, dateStr, schedTimes.start, schedTimes.end, schedTimes.shiftId, schedTimes.shiftName, leaveLabel);
+            hasChanges = true;
+          } else if (wfhEntry) {
+            db.prepare(`
+              INSERT INTO attendance_records (
+                employee_id, date, status, scheduled_start, scheduled_end,
+                shift_id, shift_name, worked_hours, estimated_deduction, verification_status, notes
+              ) VALUES (?, ?, 'Work From Home', ?, ?, ?, ?, 0, ?, 'work_from_home', ?)
+            `).run(emp.id, dateStr, schedTimes.start, schedTimes.end, schedTimes.shiftId, schedTimes.shiftName, wfhDedAmt, wfhNotes);
             hasChanges = true;
           } else {
             db.prepare(`
@@ -197,7 +213,15 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
             WHERE id = ?
           `).run(leaveLabel, existing.id);
           hasChanges = true;
-        } else if (!leave && !absencePerm && existing.status === 'Absent' && (!existing.estimated_deduction || existing.estimated_deduction === 0)) {
+        } else if (wfhEntry && existing.status === 'Absent' && !existing.check_in_time) {
+          // Convert mistakenly marked auto-absent WFH day to Work From Home with configured WFH deduction (0 by default)
+          db.prepare(`
+            UPDATE attendance_records
+            SET status = 'Work From Home', estimated_deduction = ?, verification_status = 'work_from_home', notes = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(wfhDedAmt, wfhNotes, existing.id);
+          hasChanges = true;
+        } else if (!leave && !absencePerm && !wfhEntry && existing.status === 'Absent' && (!existing.estimated_deduction || existing.estimated_deduction === 0)) {
           db.prepare(`UPDATE attendance_records SET estimated_deduction = ? WHERE id = ?`).run(currentEmpAbsenceRate, existing.id);
           hasChanges = true;
         }

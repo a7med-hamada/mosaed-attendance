@@ -350,6 +350,15 @@ try {
   if (!userCols.includes('last_login_device')) {
     db.exec(`ALTER TABLE users ADD COLUMN last_login_device TEXT DEFAULT NULL;`);
   }
+  if (!userCols.includes('bound_device_id')) {
+    db.exec(`ALTER TABLE users ADD COLUMN bound_device_id TEXT DEFAULT NULL;`);
+  }
+  if (!userCols.includes('bound_device_info')) {
+    db.exec(`ALTER TABLE users ADD COLUMN bound_device_info TEXT DEFAULT NULL;`);
+  }
+  if (!userCols.includes('bound_device_at')) {
+    db.exec(`ALTER TABLE users ADD COLUMN bound_device_at TEXT DEFAULT NULL;`);
+  }
 
   // Support Tickets table for technical support from website to super admin
   db.exec(`
@@ -565,7 +574,10 @@ try {
     { key: 'overtime_min_minutes', value: '15', category: 'overtime', description: 'الحد الأدنى بالدقائق لبدء احتساب الإضافي' },
     { key: 'auto_mark_absences', value: '1', category: 'attendance', description: 'التسجيل التلقائي للغياب عند عدم تسجيل الحضور' },
     { key: 'auto_absence_start_date', value: '2026-12-15', category: 'attendance', description: 'تاريخ بدء تطبيق التسجيل التلقائي للغياب' },
-    { key: 'work_from_home_enabled', value: '0', category: 'wfh', description: 'تفعيل نظام العمل من المنزل (شغل من البيت)' }
+    { key: 'device_binding_enabled', value: '1', category: 'security', description: 'ربط حضور الموظف بجهازه الشخصي (منع تسجيل زميل مكان زميل)' },
+    { key: 'work_from_home_enabled', value: '0', category: 'wfh', description: 'تفعيل نظام العمل من المنزل (شغل من البيت)' },
+    { key: 'wfh_deduction_enabled', value: '0', category: 'wfh', description: 'تفعيل خصم مالي على أيام العمل من المنزل' },
+    { key: 'wfh_deduction_amount', value: '0', category: 'wfh', description: 'قيمة الخصم اليومي عند العمل من المنزل' }
   ];
 
   const insertSettingStmt = db.prepare(`

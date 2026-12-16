@@ -651,7 +651,7 @@ function calculateEmployeeScore(employeeId, month, managerId = null) {
         checkInTime: r.check_in_time || '09:00',
         checkOutTime: r.check_out_time || null
       });
-    } else if (r.status === 'On Leave') {
+    } else if (r.status === 'On Leave' || r.status === 'Work From Home') {
       approvedLeaveDays++;
       dayPoints = 100;
     } else if (r.status === 'Late' || (r.check_in_time && (r.late_minutes || 0) > 0)) {
@@ -735,7 +735,7 @@ function calculateEmployeeScore(employeeId, month, managerId = null) {
   let streak = 0;
   for (let i = records.length - 1; i >= 0; i--) {
     const rec = records[i];
-    const isGoodDay = rec.status === 'On Time' || rec.status === 'On Leave' ||
+    const isGoodDay = rec.status === 'On Time' || rec.status === 'On Leave' || rec.status === 'Work From Home' ||
       ((rec.late_minutes || 0) === 0 && rec.status !== 'Absent' && rec.status !== 'Half Day');
     if (isGoodDay) {
       streak++;

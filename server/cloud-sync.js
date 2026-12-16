@@ -278,7 +278,7 @@ async function loadFromCloud(force = false) {
     try {
       const token = getSyncToken();
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
+      const timeout = setTimeout(() => controller.abort(), 25000);
 
       const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(GIST_ID)}?t=${now}`, {
         headers: {
@@ -305,7 +305,7 @@ async function loadFromCloud(force = false) {
       let rawContent = file.content;
       if (file.truncated && file.raw_url) {
         const rawCtrl = new AbortController();
-        const rawTimeout = setTimeout(() => rawCtrl.abort(), 15000);
+        const rawTimeout = setTimeout(() => rawCtrl.abort(), 25000);
         const rawRes = await fetch(file.raw_url, {
           headers: { 'Authorization': `Bearer ${token}`, 'Cache-Control': 'no-cache' },
           signal: rawCtrl.signal
@@ -380,7 +380,7 @@ async function saveToCloud() {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
+    const timeout = setTimeout(() => controller.abort(), 25000);
 
     const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(GIST_ID)}`, {
       method: 'PATCH',
@@ -418,12 +418,13 @@ async function cloudSyncMiddleware(req, res, next) {
     return next();
   }
 
-  // Exempt session/logout/time routes from any cloud sync overhead
+  // Exempt session/logout/time/read-only-password-check routes from cloud sync overhead
   if (
     req.path.includes('/logout') ||
     req.path.includes('/refresh') ||
     req.path.includes('/me') ||
-    req.path.includes('/system/time')
+    req.path.includes('/system/time') ||
+    req.path.includes('/verify-password')
   ) {
     return next();
   }

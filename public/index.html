@@ -1195,10 +1195,28 @@
         </p>
       </div>
 
+      <!-- Liveness Progress Steps (Shown during live verification) -->
+      <div id="camera-liveness-steps" class="grid grid-cols-3 gap-2 mb-3 hidden">
+        <div id="liveness-step-blink" class="p-2 rounded-xl border bg-blue-50 dark:bg-blue-950/40 border-blue-300 dark:border-blue-800 text-blue-600 dark:text-blue-400 text-[10px] font-bold">
+          1. رمشة عين
+        </div>
+        <div id="liveness-step-challenge" class="p-2 rounded-xl border bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400 text-[10px] font-bold">
+          2. حركة عشوائية
+        </div>
+        <div id="liveness-step-capture" class="p-2 rounded-xl border bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400 text-[10px] font-bold">
+          3. التقاط ومطابقة
+        </div>
+      </div>
+
       <!-- Camera Feed / Preview Container -->
-      <div class="relative w-full aspect-4/3 rounded-2xl bg-black overflow-hidden flex items-center justify-center shadow-inner mb-4">
+      <div class="relative w-full aspect-4/3 rounded-2xl bg-black overflow-hidden flex items-center justify-center shadow-inner mb-3">
         <!-- Live Video Element -->
         <video id="camera-video" autoplay playsinline class="w-full h-full object-cover camera-mirror"></video>
+
+        <!-- Liveness Face Guide Oval -->
+        <div id="camera-liveness-guide" class="absolute inset-0 flex items-center justify-center pointer-events-none hidden z-10">
+          <div id="camera-liveness-oval" class="w-44 h-52 rounded-[50%] border-2 border-dashed border-blue-400/90 shadow-[0_0_20px_rgba(59,130,246,0.35)] transition-all duration-200"></div>
+        </div>
 
         <!-- Preview Image after capture -->
         <img id="camera-preview-img" class="w-full h-full object-cover hidden" />
@@ -1209,13 +1227,19 @@
           <div id="camera-overlay-text" class="mt-2.5 px-3 py-1 rounded-full text-xs font-semibold text-white bg-black/60 backdrop-blur-sm shadow hidden"></div>
         </div>
 
-        <!-- Fallback File Input if webcam is unavailable -->
-        <div id="camera-fallback-input" class="absolute inset-0 bg-slate-900 flex flex-col items-center justify-center p-4 text-white hidden">
-          <i data-lucide="camera" class="w-10 h-10 text-slate-400 mb-2"></i>
-          <span class="text-xs text-slate-300 mb-3">التقط صورة بالكاميرا مباشرة:</span>
-          <input type="file" accept="image/*" capture="user" onchange="EmployeeUI.handleFallbackFile(event)" class="text-xs file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-blue-600 file:text-white file:font-bold" />
+        <!-- Live Camera Required Notice (no static file upload allowed) -->
+        <div id="camera-unavailable-notice" class="absolute inset-0 bg-slate-900 flex flex-col items-center justify-center p-5 text-white hidden z-30">
+          <i data-lucide="video-off" class="w-10 h-10 text-rose-400 mb-2"></i>
+          <h4 class="font-bold text-sm mb-1">الكاميرا الحية مطلوبة</h4>
+          <p class="text-[11px] text-slate-300 mb-4 leading-relaxed">لا يمكن استخدام صورة محفوظة — يجب السماح بتشغيل الكاميرا المباشرة لإتمام فحص الحيوية.</p>
+          <button type="button" onclick="EmployeeUI.startCameraStream()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1.5">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> إعادة محاولة فتح الكاميرا
+          </button>
         </div>
       </div>
+
+      <!-- Live Liveness Instruction Banner -->
+      <div id="camera-liveness-instruction" class="hidden mb-3 px-3 py-2.5 rounded-xl bg-blue-500/10 border border-blue-500/25 text-blue-700 dark:text-blue-300 text-xs font-extrabold"></div>
 
       <!-- Face ID Verification Status in Camera Modal -->
       <div id="camera-face-status" class="hidden mb-3 px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-2"></div>

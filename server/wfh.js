@@ -45,11 +45,31 @@ function getEmployeeWorkFromHomeEntry(employeeId, dateStr = getTodayString()) {
   }
 }
 
+/**
+ * Get Work From Home deduction policy (disabled by default: 0 deduction).
+ */
+function getWfhDeductionSettings() {
+  try {
+    const rows = db.prepare(`
+      SELECT key, value FROM company_settings
+      WHERE key IN ('wfh_deduction_enabled', 'wfh_deduction_amount')
+    `).all();
+    const map = {};
+    rows.forEach(r => { map[r.key] = r.value; });
+    const enabled = map['wfh_deduction_enabled'] === '1';
+    const rawAmount = Math.max(0, parseFloat(map['wfh_deduction_amount'] || '0') || 0);
+    return { enabled, amount: enabled ? rawAmount : 0, rawAmount };
+  } catch {
+    return { enabled: false, amount: 0, rawAmount: 0 };
+  }
+}
+
 // GET /api/wfh - Manager gets WFH toggle status & all scheduled WFH days
 router.get('/', authenticateToken, requireManager, (req, res) => {
   try {
     const managerId = req.user.manager_id || req.user.id;
     const enabled = isWorkFromHomeEnabled();
+    const dedSettings = getWfhDeductionSettings();
 
     const schedules = db.prepare(`
       SELECT
@@ -66,6 +86,8 @@ router.get('/', authenticateToken, requireManager, (req, res) => {
     res.json({
       success: true,
       enabled,
+      deduction_enabled: dedSettings.enabled,
+      deduction_amount: dedSettings.rawAmount,
       today: getTodayString(),
       schedules
     });
@@ -110,6 +132,47 @@ router.put('/toggle', authenticateToken, requireManager, (req, res) => {
   } catch (error) {
     console.error('Toggle WFH error:', error);
     res.status(500).json({ success: false, error: 'فشل في تحديث حالة العمل من المنزل' });
+  }
+});
+
+// PUT /api/wfh/deduction-settings - Manager sets optional daily deduction for WFH days
+router.put('/deduction-settings', authenticateToken, requireManager, (req, res) => {
+  try {
+    const enabled = req.body && (req.body.enabled === true || req.body.enabled === 1 || req.body.enabled === '1' || req.body.enabled === 'true');
+    const amount = Math.max(0, parseFloat((req.body && req.body.amount) || '0') || 0);
+
+    const upsert = db.prepare(`
+      INSERT INTO company_settings (key, value, category, description)
+      VALUES (?, ?, 'wfh', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `);
+    upsert.run('wfh_deduction_enabled', enabled ? '1' : '0', 'تفعيل خصم مالي على أيام العمل من المنزل');
+    upsert.run('wfh_deduction_amount', String(amount), 'قيمة الخصم اليومي عند العمل من المنزل');
+
+    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    logAudit(
+      req.user.id,
+      req.user.full_name,
+      'UPDATE_WFH_DEDUCTION_SETTINGS',
+      'company_settings',
+      'wfh_deduction',
+      null,
+      { enabled, amount },
+      enabled ? `تفعيل خصم العمل من المنزل (${amount} ج.م/يوم)` : 'إيقاف خصم العمل من المنزل (0 خصم)',
+      clientIp
+    );
+
+    res.json({
+      success: true,
+      deduction_enabled: enabled,
+      deduction_amount: amount,
+      message: enabled
+        ? `تم تفعيل خصم العمل من المنزل بمقدار ${amount} ج.م لليوم بنجاح`
+        : 'تم إيقاف خصم العمل من المنزل (بدون أي خصم) بنجاح'
+    });
+  } catch (error) {
+    console.error('Update WFH deduction settings error:', error);
+    res.status(500).json({ success: false, error: 'فشل في حفظ إعدادات خصم العمل من المنزل' });
   }
 });
 
@@ -256,5 +319,6 @@ module.exports = {
   router,
   isWorkFromHomeEnabled,
   getEmployeeWorkFromHomeEntry,
+  getWfhDeductionSettings,
   formatArabicWeekdayDate
 };

@@ -10,7 +10,7 @@ const {
   generateWhatsAppLink
 } = require('./whatsapp');
 const { syncMissingAbsencesForMonth, syncAbsencesForDateRange } = require('./absence-sync');
-const { isWorkFromHomeEnabled, getEmployeeWorkFromHomeEntry } = require('./wfh');
+const { isWorkFromHomeEnabled, getEmployeeWorkFromHomeEntry, getWfhDeductionSettings } = require('./wfh');
 
 const router = express.Router();
 
@@ -31,6 +31,86 @@ function getCompanySettingsMap() {
   } catch (err) {
     return {};
   }
+}
+
+/**
+ * Enforce single-device binding per employee when device_binding_enabled !== '0'.
+ * Auto-binds on first check-in/out, and blocks attempts from any other device until manager resets it.
+ */
+function verifyOrBindEmployeeDevice({ empUser, userObj, req }) {
+  if (!userObj || userObj.role !== 'employee') {
+    return { allowed: true };
+  }
+  const settings = getCompanySettingsMap();
+  if (settings['device_binding_enabled'] === '0') {
+    return { allowed: true };
+  }
+
+  const deviceId = String(req.headers['x-device-id'] || (req.body && req.body.device_id) || '').trim();
+  const deviceInfo = String(req.headers['x-device-info'] || (req.body && req.body.device_info) || req.headers['user-agent'] || 'جهاز متصفح').trim().slice(0, 180);
+
+  if (!deviceId || deviceId.length < 8) {
+    return {
+      allowed: false,
+      status: 400,
+      error: 'تعذر التحقق من بصمة الجهاز. يرجى فتح التطبيق من المتصفح الأساسي مع السماح بالتخزين المحلي.'
+    };
+  }
+
+  if (!empUser.bound_device_id) {
+    db.prepare(`
+      UPDATE users SET
+        bound_device_id = ?,
+        bound_device_info = ?,
+        bound_device_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(deviceId, deviceInfo, userObj.id);
+    empUser.bound_device_id = deviceId;
+    empUser.bound_device_info = deviceInfo;
+
+    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    logAudit(
+      userObj.id,
+      userObj.full_name,
+      'DEVICE_AUTO_BOUND',
+      'users',
+      userObj.id,
+      null,
+      { deviceInfo },
+      `ربط الحساب تلقائياً بجهاز الموظف (${deviceInfo})`,
+      clientIp
+    );
+    return { allowed: true, newlyBound: true, deviceInfo };
+  }
+
+  if (empUser.bound_device_id !== deviceId) {
+    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    logAudit(
+      userObj.id,
+      userObj.full_name,
+      'ATTEMPT_FROM_UNBOUND_DEVICE',
+      'users',
+      userObj.id,
+      { bound_device_info: empUser.bound_device_info },
+      { attempted_device_info: deviceInfo },
+      `محاولة تسجيل حضور/انصراف من جهاز مختلف (${deviceInfo})`,
+      clientIp
+    );
+    createNotification(
+      null,
+      'محاولة تسجيل من جهاز آخر 🚫',
+      `حاول الموظف ${userObj.full_name} تسجيل الحضور من جهاز غير الجهاز المربوط بحسابه (${empUser.bound_device_info || 'جهاز مسجل'}).`,
+      'danger'
+    );
+    return {
+      allowed: false,
+      status: 403,
+      deviceMismatch: true,
+      error: `هذا الحساب مرتبط بجهاز آخر (${empUser.bound_device_info || 'جهاز مسجل'}). لا يمكن تسجيل الحضور من جهاز زميل أو جهاز جديد إلا بعد فك ربط الجهاز من قِبل المدير.`
+    };
+  }
+
+  return { allowed: true, deviceInfo };
 }
 
 // Calculate overtime minutes and proportional amount based on company policy
@@ -276,24 +356,46 @@ function checkAndMarkAutoAbsences() {
         }
       }
 
+      const wfhTodayEntry = getEmployeeWorkFromHomeEntry(emp.id, today);
+      const wfhDed = wfhTodayEntry ? getWfhDeductionSettings() : { enabled: false, amount: 0 };
+      const wfhDedAmt = (wfhDed.enabled && wfhDed.amount > 0) ? wfhDed.amount : 0;
+      const wfhNotes = wfhTodayEntry
+        ? (wfhTodayEntry.notes ? `عمل من المنزل - ${wfhTodayEntry.notes}` : 'عمل من المنزل')
+        : 'عمل من المنزل';
+
       if (currentMins >= cutoffMins) {
         const existing = db.prepare(`SELECT id, check_in_time, status FROM attendance_records WHERE employee_id = ? AND date = ?`).get(emp.id, today);
         if (!existing) {
-          const finalAbsenceDeduction = (emp.role === 'manager' && emp.base_salary > 0)
-            ? Math.round(emp.base_salary / 30)
-            : absenceDeduction;
+          if (wfhTodayEntry) {
+            db.prepare(`
+              INSERT INTO attendance_records (
+                employee_id, date, status, scheduled_start, scheduled_end,
+                shift_id, shift_name, worked_hours, estimated_deduction, verification_status, notes
+              ) VALUES (?, ?, 'Work From Home', ?, ?, ?, ?, 0, ?, 'work_from_home', ?)
+            `).run(emp.id, today, schedStart, schedEnd, shiftId, shiftName, wfhDedAmt, wfhNotes);
+          } else {
+            const finalAbsenceDeduction = (emp.role === 'manager' && emp.base_salary > 0)
+              ? Math.round(emp.base_salary / 30)
+              : absenceDeduction;
 
-          db.prepare(`
-            INSERT INTO attendance_records (
-              employee_id, date, status, scheduled_start, scheduled_end,
-              shift_id, shift_name, worked_hours, estimated_deduction, verification_status, notes
-            ) VALUES (?, ?, 'Absent', ?, ?, ?, ?, 0, ?, 'system_auto', 'تسجيل غياب آلي لتجاوز وقت الحضور المسموح به')
-          `).run(emp.id, today, schedStart, schedEnd, shiftId, shiftName, finalAbsenceDeduction);
+            db.prepare(`
+              INSERT INTO attendance_records (
+                employee_id, date, status, scheduled_start, scheduled_end,
+                shift_id, shift_name, worked_hours, estimated_deduction, verification_status, notes
+              ) VALUES (?, ?, 'Absent', ?, ?, ?, ?, 0, ?, 'system_auto', 'تسجيل غياب آلي لتجاوز وقت الحضور المسموح به')
+            `).run(emp.id, today, schedStart, schedEnd, shiftId, shiftName, finalAbsenceDeduction);
 
-          createNotification(emp.id, 'تسجيل غياب آلي', `تم تسجيل حالة غياب لك اليوم (${today}) لتجاوز موعد الحضور المحدد.`, 'danger');
-          if (emp.role !== 'manager') {
-            createNotification(null, 'تسجيل غياب موظف', `تم تسجيل الموظف ${emp.full_name} كغائب اليوم آلياً.`, 'warning');
+            createNotification(emp.id, 'تسجيل غياب آلي', `تم تسجيل حالة غياب لك اليوم (${today}) لتجاوز موعد الحضور المحدد.`, 'danger');
+            if (emp.role !== 'manager') {
+              createNotification(null, 'تسجيل غياب موظف', `تم تسجيل الموظف ${emp.full_name} كغائب اليوم آلياً.`, 'warning');
+            }
           }
+        } else if (wfhTodayEntry && existing.status === 'Absent' && !existing.check_in_time) {
+          db.prepare(`
+            UPDATE attendance_records
+            SET status = 'Work From Home', estimated_deduction = ?, verification_status = 'work_from_home', notes = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(wfhDedAmt, wfhNotes, existing.id);
         }
       }
     }
@@ -475,10 +577,19 @@ router.post('/check-in', authenticateToken, async (req, res) => {
     const { latitude, longitude, accuracy } = req.body;
     const photo = req.body.photo || req.body.photo_data;
 
-    // Lookup employee's manager, assigned shift, and biometric face descriptor
-    const empUser = db.prepare('SELECT manager_id, schedule_id, shift_id, face_descriptor FROM users WHERE id = ?').get(employeeId);
+    // Lookup employee's manager, assigned shift, device binding, and biometric face descriptor
+    const empUser = db.prepare('SELECT manager_id, schedule_id, shift_id, face_descriptor, bound_device_id, bound_device_info FROM users WHERE id = ?').get(employeeId);
     const isManagerSelf = req.user.role === 'manager';
     const managerId = isManagerSelf ? req.user.id : (empUser ? (empUser.manager_id || 1) : 1);
+
+    const deviceCheck = verifyOrBindEmployeeDevice({ empUser, userObj: req.user, req });
+    if (!deviceCheck.allowed) {
+      return res.status(deviceCheck.status || 403).json({
+        success: false,
+        deviceMismatch: !!deviceCheck.deviceMismatch,
+        error: deviceCheck.error
+      });
+    }
 
     // Get active workplace location & allowed radius for this manager
     let workplace = db.prepare(`SELECT * FROM workplaces WHERE manager_id = ? AND is_configured = 1 LIMIT 1`).get(managerId);
@@ -528,6 +639,13 @@ router.post('/check-in', authenticateToken, async (req, res) => {
 
     // Biometric Face ID Verification (if employee has enrolled face)
     if (empUser && empUser.face_descriptor) {
+      if (req.body.liveness_verified !== true) {
+        return res.status(400).json({
+          success: false,
+          livenessRequired: true,
+          error: 'يجب اجتياز فحص الحيوية المباشر عبر الكاميرا الحية (رمشة عين + حركة رأس) لمنع استخدام الصور الثابتة.'
+        });
+      }
       try {
         const registeredDesc = typeof empUser.face_descriptor === 'string' ? JSON.parse(empUser.face_descriptor) : empUser.face_descriptor;
         if (registeredDesc && Array.isArray(registeredDesc) && registeredDesc.length === 128) {
@@ -790,6 +908,14 @@ router.post('/check-in', authenticateToken, async (req, res) => {
       }
     }
 
+    if (wfhEntry) {
+      const wfhDed = getWfhDeductionSettings();
+      if (wfhDed.enabled && wfhDed.amount > 0) {
+        deduction += wfhDed.amount;
+        notes += ` (خصم عمل من المنزل: ${wfhDed.amount} ج.م)`;
+      }
+    }
+
     // Save photo to file
     const photoUrl = saveBase64Image(photo, `checkin_emp${employeeId}`);
 
@@ -934,9 +1060,18 @@ router.post('/check-out', authenticateToken, (req, res) => {
       return res.status(400).json({ success: false, error: `تم تسجيل الانصراف مسبقاً لهذا اليوم في الساعة ${record.check_out_time}` });
     }
 
-    const empUser = db.prepare('SELECT manager_id, shift_id, face_descriptor FROM users WHERE id = ?').get(employeeId);
+    const empUser = db.prepare('SELECT manager_id, shift_id, face_descriptor, bound_device_id, bound_device_info FROM users WHERE id = ?').get(employeeId);
     const isManagerSelf = req.user.role === 'manager';
     const managerId = isManagerSelf ? req.user.id : (empUser ? (empUser.manager_id || 1) : 1);
+
+    const deviceCheck = verifyOrBindEmployeeDevice({ empUser, userObj: req.user, req });
+    if (!deviceCheck.allowed) {
+      return res.status(deviceCheck.status || 403).json({
+        success: false,
+        deviceMismatch: !!deviceCheck.deviceMismatch,
+        error: deviceCheck.error
+      });
+    }
     let workplace = db.prepare(`SELECT * FROM workplaces WHERE manager_id = ? AND is_configured = 1 LIMIT 1`).get(managerId);
     if (!workplace && (managerId === 1 || isManagerSelf)) {
       workplace = db.prepare(`SELECT * FROM workplaces WHERE id = 1 AND is_configured = 1 LIMIT 1`).get();
@@ -967,6 +1102,15 @@ router.post('/check-out', authenticateToken, (req, res) => {
     }
 
     // Biometric Face ID Verification on checkout if photo and registered descriptor exist
+    if (photo && empUser && empUser.face_descriptor) {
+      if (req.body.liveness_verified !== true) {
+        return res.status(400).json({
+          success: false,
+          livenessRequired: true,
+          error: 'يجب اجتياز فحص الحيوية المباشر عبر الكاميرا الحية (رمشة عين + حركة رأس) لمنع استخدام الصور الثابتة.'
+        });
+      }
+    }
     if (photo && empUser && empUser.face_descriptor && req.body.face_descriptor) {
       try {
         const registeredDesc = typeof empUser.face_descriptor === 'string' ? JSON.parse(empUser.face_descriptor) : empUser.face_descriptor;

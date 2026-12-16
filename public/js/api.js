@@ -31,6 +31,35 @@ const API = {
     }
   },
 
+  getDeviceId() {
+    let id = localStorage.getItem('wf_device_id');
+    if (!id) {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        id = crypto.randomUUID();
+      } else {
+        id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 12);
+      }
+      localStorage.setItem('wf_device_id', id);
+    }
+    return id;
+  },
+
+  getDeviceInfo() {
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+    let os = 'Browser';
+    if (/Android/i.test(ua)) os = 'Android';
+    else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+    else if (/Windows/i.test(ua)) os = 'Windows';
+    else if (/Mac OS/i.test(ua)) os = 'macOS';
+    else if (/Linux/i.test(ua)) os = 'Linux';
+    let browser = 'Web';
+    if (/Edg\//i.test(ua)) browser = 'Edge';
+    else if (/Chrome\//i.test(ua)) browser = 'Chrome';
+    else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+    else if (/Safari\//i.test(ua)) browser = 'Safari';
+    return `${os} / ${browser}`;
+  },
+
   async request(endpoint, options = {}) {
     const headers = options.headers || {};
     const token = this.getToken();
@@ -38,6 +67,8 @@ const API = {
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
+    headers['X-Device-Id'] = this.getDeviceId();
+    headers['X-Device-Info'] = this.getDeviceInfo();
 
     if (!(options.body instanceof FormData) && options.body && typeof options.body === 'object') {
       headers['Content-Type'] = 'application/json';
@@ -154,8 +185,8 @@ const API = {
   },
 
   // Attendance
-  checkIn(latitude, longitude, accuracy, photo, shift_id = null, face_descriptor = null) {
-    const body = { latitude, longitude, accuracy, photo };
+  checkIn(latitude, longitude, accuracy, photo, shift_id = null, face_descriptor = null, liveness_verified = false) {
+    const body = { latitude, longitude, accuracy, photo, liveness_verified: !!liveness_verified };
     if (shift_id) body.shift_id = shift_id;
     if (face_descriptor) body.face_descriptor = face_descriptor;
     return this.request('/attendance/check-in', {
@@ -164,8 +195,8 @@ const API = {
     });
   },
 
-  checkOut(latitude, longitude, accuracy, photo, face_descriptor = null) {
-    const body = { latitude, longitude, accuracy, photo };
+  checkOut(latitude, longitude, accuracy, photo, face_descriptor = null, liveness_verified = false) {
+    const body = { latitude, longitude, accuracy, photo, liveness_verified: !!liveness_verified };
     if (face_descriptor) body.face_descriptor = face_descriptor;
     return this.request('/attendance/check-out', {
       method: 'POST',
@@ -281,6 +312,12 @@ const API = {
     });
   },
 
+  resetEmployeeDevice(id) {
+    return this.request(`/employees/${id}/reset-device`, {
+      method: 'POST'
+    });
+  },
+
   // Departments & Schedules
   getDepartments() {
     return this.request('/departments');
@@ -354,6 +391,10 @@ const API = {
 
   toggleWorkFromHome(enabled) {
     return this.request('/wfh/toggle', { method: 'PUT', body: { enabled } });
+  },
+
+  updateWfhDeductionSettings(data) {
+    return this.request('/wfh/deduction-settings', { method: 'PUT', body: data });
   },
 
   saveWorkFromHomeEntries(entries) {
@@ -1060,6 +1101,10 @@ function getStatusBadge(status) {
     case 'On Leave':
       badgeClass = 'bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300 border border-blue-200 dark:border-blue-800';
       label = 'إجازة معتمدة';
+      break;
+    case 'Work From Home':
+      badgeClass = 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800';
+      label = 'عمل من المنزل';
       break;
     case 'Outside Location':
       badgeClass = 'badge-outside';

@@ -372,6 +372,14 @@ router.get('/morning-briefing', authenticateToken, requireManager, (req, res) =>
           phone: emp.phone,
           leaveType: approvedLeave.leave_type
         });
+      } else if (rec && rec.status === 'Work From Home') {
+        onLeaveList.push({
+          id: emp.id,
+          name: emp.full_name,
+          code: emp.employee_code,
+          phone: emp.phone,
+          leaveType: 'عمل من المنزل'
+        });
       } else if (!rec || !rec.check_in_time) {
         absentList.push({
           id: emp.id,
@@ -472,6 +480,14 @@ router.post('/morning-briefing/send', authenticateToken, requireManager, async (
           code: emp.employee_code,
           phone: emp.phone,
           leaveType: approvedLeave.leave_type
+        });
+      } else if (rec && rec.status === 'Work From Home') {
+        onLeaveList.push({
+          id: emp.id,
+          name: emp.full_name,
+          code: emp.employee_code,
+          phone: emp.phone,
+          leaveType: 'عمل من المنزل'
         });
       } else if (!rec || !rec.check_in_time) {
         absentList.push({ id: emp.id, name: emp.full_name, code: emp.employee_code, phone: emp.phone });

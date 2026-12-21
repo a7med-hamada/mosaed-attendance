@@ -1,5 +1,5 @@
 const express = require('express');
-const { db, logAudit, createNotification, getTodayString } = require('./database');
+const { db, logAudit, createNotification, getTodayString, getCompanySetting, setCompanySetting, getCompanyFeatures } = require('./database');
 const { authenticateToken, requireManager, isManagedEmployee } = require('./auth');
 
 const router = express.Router();
@@ -17,23 +17,36 @@ function formatArabicWeekdayDate(dateStr) {
   return `${d} / ${m} / ${y} , ${weekday}`;
 }
 
-/**
- * Check whether the Work From Home feature is currently enabled in company_settings.
- */
-function isWorkFromHomeEnabled() {
+function resolveEmployeeManagerId(employeeId) {
   try {
-    const row = db.prepare(`SELECT value FROM company_settings WHERE key = 'work_from_home_enabled'`).get();
-    return !!(row && row.value === '1');
+    const row = db.prepare(`SELECT role, manager_id, parent_manager_id FROM users WHERE id = ?`).get(employeeId);
+    if (!row) return 1;
+    if (row.role === 'manager') return row.parent_manager_id || employeeId;
+    return row.manager_id || 1;
+  } catch {
+    return 1;
+  }
+}
+
+/**
+ * Check whether Work From Home is allowed by Super Admin AND enabled by the company manager.
+ */
+function isWorkFromHomeEnabled(managerId = 1) {
+  try {
+    const mgrId = managerId || 1;
+    if (!getCompanyFeatures(mgrId).wfh) return false;
+    return getCompanySetting('work_from_home_enabled', mgrId) === '1';
   } catch {
     return false;
   }
 }
 
 /**
- * Return the WFH schedule row if WFH is enabled and the employee is scheduled for dateStr.
+ * Return the WFH schedule row if WFH is enabled for the employee's company and scheduled for dateStr.
  */
 function getEmployeeWorkFromHomeEntry(employeeId, dateStr = getTodayString()) {
-  if (!isWorkFromHomeEnabled()) return null;
+  const mgrId = resolveEmployeeManagerId(employeeId);
+  if (!isWorkFromHomeEnabled(mgrId)) return null;
   try {
     return db.prepare(`
       SELECT * FROM work_from_home_schedules
@@ -49,7 +62,8 @@ function getEmployeeWorkFromHomeEntry(employeeId, dateStr = getTodayString()) {
  * Return all upcoming (from `fromDate` onwards) WFH schedules for an employee, ordered ascending.
  */
 function getEmployeeUpcomingWfhSchedules(employeeId, fromDate = getTodayString()) {
-  if (!isWorkFromHomeEnabled()) return [];
+  const mgrId = resolveEmployeeManagerId(employeeId);
+  if (!isWorkFromHomeEnabled(mgrId)) return [];
   try {
     const rows = db.prepare(`
       SELECT id, work_date, notes, created_at
@@ -67,18 +81,13 @@ function getEmployeeUpcomingWfhSchedules(employeeId, fromDate = getTodayString()
 }
 
 /**
- * Get Work From Home deduction policy (disabled by default: 0 deduction).
+ * Get Work From Home deduction policy for a company (disabled by default: 0 deduction).
  */
-function getWfhDeductionSettings() {
+function getWfhDeductionSettings(managerId = 1) {
   try {
-    const rows = db.prepare(`
-      SELECT key, value FROM company_settings
-      WHERE key IN ('wfh_deduction_enabled', 'wfh_deduction_amount')
-    `).all();
-    const map = {};
-    rows.forEach(r => { map[r.key] = r.value; });
-    const enabled = map['wfh_deduction_enabled'] === '1';
-    const rawAmount = Math.max(0, parseFloat(map['wfh_deduction_amount'] || '0') || 0);
+    const mgrId = managerId || 1;
+    const enabled = getCompanySetting('wfh_deduction_enabled', mgrId) === '1';
+    const rawAmount = Math.max(0, parseFloat(getCompanySetting('wfh_deduction_amount', mgrId) || '0') || 0);
     return { enabled, amount: enabled ? rawAmount : 0, rawAmount };
   } catch {
     return { enabled: false, amount: 0, rawAmount: 0 };
@@ -89,8 +98,11 @@ function getWfhDeductionSettings() {
 router.get('/', authenticateToken, requireManager, (req, res) => {
   try {
     const managerId = req.user.manager_id || req.user.id;
-    const enabled = isWorkFromHomeEnabled();
-    const dedSettings = getWfhDeductionSettings();
+    if (!getCompanyFeatures(managerId).wfh) {
+      return res.status(403).json({ success: false, error: 'ميزة العمل من المنزل غير مفعلة لهذه المنشأة' });
+    }
+    const enabled = isWorkFromHomeEnabled(managerId);
+    const dedSettings = getWfhDeductionSettings(managerId);
 
     const schedules = db.prepare(`
       SELECT
@@ -121,14 +133,14 @@ router.get('/', authenticateToken, requireManager, (req, res) => {
 // PUT /api/wfh/toggle - Manager enables/disables WFH feature
 router.put('/toggle', authenticateToken, requireManager, (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
+    if (!getCompanyFeatures(managerId).wfh) {
+      return res.status(403).json({ success: false, error: 'ميزة العمل من المنزل غير مفعلة لهذه المنشأة' });
+    }
     const enabled = req.body && (req.body.enabled === true || req.body.enabled === 1 || req.body.enabled === '1' || req.body.enabled === 'true');
     const val = enabled ? '1' : '0';
 
-    db.prepare(`
-      INSERT INTO company_settings (key, value, category, description)
-      VALUES ('work_from_home_enabled', ?, 'wfh', 'تفعيل نظام العمل من المنزل (شغل من البيت)')
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `).run(val);
+    setCompanySetting('work_from_home_enabled', val, managerId, 'wfh', 'تفعيل نظام العمل من المنزل (شغل من البيت)');
 
     const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     logAudit(
@@ -159,16 +171,15 @@ router.put('/toggle', authenticateToken, requireManager, (req, res) => {
 // PUT /api/wfh/deduction-settings - Manager sets optional daily deduction for WFH days
 router.put('/deduction-settings', authenticateToken, requireManager, (req, res) => {
   try {
+    const managerId = req.user.manager_id || req.user.id;
+    if (!getCompanyFeatures(managerId).wfh) {
+      return res.status(403).json({ success: false, error: 'ميزة العمل من المنزل غير مفعلة لهذه المنشأة' });
+    }
     const enabled = req.body && (req.body.enabled === true || req.body.enabled === 1 || req.body.enabled === '1' || req.body.enabled === 'true');
     const amount = Math.max(0, parseFloat((req.body && req.body.amount) || '0') || 0);
 
-    const upsert = db.prepare(`
-      INSERT INTO company_settings (key, value, category, description)
-      VALUES (?, ?, 'wfh', ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `);
-    upsert.run('wfh_deduction_enabled', enabled ? '1' : '0', 'تفعيل خصم مالي على أيام العمل من المنزل');
-    upsert.run('wfh_deduction_amount', String(amount), 'قيمة الخصم اليومي عند العمل من المنزل');
+    setCompanySetting('wfh_deduction_enabled', enabled ? '1' : '0', managerId, 'wfh', 'تفعيل خصم مالي على أيام العمل من المنزل');
+    setCompanySetting('wfh_deduction_amount', String(amount), managerId, 'wfh', 'قيمة الخصم اليومي عند العمل من المنزل');
 
     const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     logAudit(
@@ -201,6 +212,9 @@ router.put('/deduction-settings', authenticateToken, requireManager, (req, res) 
 router.post('/', authenticateToken, requireManager, (req, res) => {
   try {
     const managerId = req.user.manager_id || req.user.id;
+    if (!getCompanyFeatures(managerId).wfh) {
+      return res.status(403).json({ success: false, error: 'ميزة العمل من المنزل غير مفعلة لهذه المنشأة' });
+    }
     const entries = Array.isArray(req.body && req.body.entries) ? req.body.entries : [];
 
     if (entries.length === 0) {
@@ -340,7 +354,8 @@ router.delete('/:id', authenticateToken, requireManager, (req, res) => {
 router.get('/my-schedule', authenticateToken, (req, res) => {
   try {
     const today = getTodayString();
-    const enabled = isWorkFromHomeEnabled();
+    const mgrId = resolveEmployeeManagerId(req.user.id);
+    const enabled = isWorkFromHomeEnabled(mgrId);
     const schedules = getEmployeeUpcomingWfhSchedules(req.user.id, today);
     res.json({
       success: true,

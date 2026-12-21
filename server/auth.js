@@ -3,7 +3,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const fs = require('fs');
 const path = require('path');
-const { db, logAudit, uploadsDir, getTodayString, getCurrentTimeString } = require('./database');
+const { db, logAudit, uploadsDir, getTodayString, getCurrentTimeString, getCompanyFeatures } = require('./database');
 const { PACKAGES, SUPPORT_WHATSAPP } = require('./support');
 const {
   JWT_SECRET,
@@ -210,8 +210,8 @@ router.post('/register-manager', registrationRateLimiter, (req, res) => {
 
     const defaultExp = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
     const userStmt = db.prepare(`
-      INSERT INTO users (employee_code, full_name, email, password_hash, role, manager_id, is_active, phone, subscription_plan, trial_days, subscription_expires_at)
-      VALUES (?, ?, ?, ?, 'manager', NULL, 1, ?, 'trial', 14, ?)
+      INSERT INTO users (employee_code, full_name, email, password_hash, role, manager_id, is_active, phone, subscription_plan, trial_days, subscription_expires_at, allow_wfh, allow_leaderboard)
+      VALUES (?, ?, ?, ?, 'manager', NULL, 1, ?, 'trial', 14, ?, 0, 0)
     `);
     const newMgrResult = userStmt.run(mgrCode, full_name.trim(), email.trim(), hash, phone ? phone.trim() : null, defaultExp);
     const newManagerId = newMgrResult.lastInsertRowid;
@@ -265,7 +265,8 @@ router.post('/register-manager', registrationRateLimiter, (req, res) => {
         email: email.trim(),
         role: 'manager',
         manager_id: newManagerId,
-        company_name: company_name || 'منشأتي الجديدة'
+        company_name: company_name || 'منشأتي الجديدة',
+        features: { wfh: false, leaderboard: false }
       }
     });
   } catch (error) {
@@ -352,6 +353,7 @@ router.post('/login', loginRateLimiter, (req, res) => {
     const { password_hash, ...safeUser } = user;
     safeUser.manager_id = effectiveManagerId;
     safeUser.subscription = subStatus;
+    safeUser.features = getCompanyFeatures(effectiveManagerId);
     safeUser.has_face_enrolled = !!user.face_descriptor;
     safeUser.face_enrolled_at = user.face_enrolled_at || null;
     safeUser.face_descriptor = user.face_descriptor ? (typeof user.face_descriptor === 'string' ? JSON.parse(user.face_descriptor) : user.face_descriptor) : null;
@@ -452,6 +454,7 @@ router.get('/me', authenticateToken, (req, res) => {
     user.company_name = (wp && wp.company_name) ? wp.company_name : (user.role === 'manager' ? user.full_name : '');
 
     user.subscription = getSubscriptionDetails(user.manager_id);
+    user.features = getCompanyFeatures(user.manager_id);
     user.has_face_enrolled = !!user.face_descriptor;
     user.face_descriptor = user.face_descriptor ? (typeof user.face_descriptor === 'string' ? JSON.parse(user.face_descriptor) : user.face_descriptor) : null;
 
@@ -568,6 +571,7 @@ router.put('/profile', authenticateToken, (req, res) => {
     `).get(userId);
 
     updatedUser.manager_id = updatedUser.role === 'manager' ? (req.user.manager_id || updatedUser.id) : (updatedUser.manager_id || 1);
+    updatedUser.features = getCompanyFeatures(updatedUser.manager_id);
 
     const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     logAudit(userId, full_name, 'UPDATE_PROFILE', 'users', userId, null, { full_name, email, phone, job_title }, 'تحديث الملف الشخصي للمستخدم', clientIp);

@@ -748,6 +748,26 @@
           </div>
         </div>
 
+        <!-- Row 2c: Super Admin Feature Controls (العمل من المنزل + مؤشر الالتزام) -->
+        <div class="p-4 rounded-2xl bg-slate-800/40 border border-slate-700/60 space-y-2.5">
+          <h5 class="text-xs font-black text-white flex items-center gap-1.5">
+            <i data-lucide="sliders" class="w-4 h-4 text-emerald-400"></i>
+            <span>التحكم في مميزات المنشأة (تفعيل / إيقاف)</span>
+          </h5>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button id="cd-feature-wfh-btn" type="button" onclick="toggleCompanyFeature(currentDetailsCompanyId, 'allow_wfh')"
+              class="px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all">
+              <span>🏠 صفحة العمل من المنزل</span>
+              <span id="cd-feature-wfh-state"></span>
+            </button>
+            <button id="cd-feature-leaderboard-btn" type="button" onclick="toggleCompanyFeature(currentDetailsCompanyId, 'allow_leaderboard')"
+              class="px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all">
+              <span>🏆 مؤشر تقييم الالتزام</span>
+              <span id="cd-feature-leaderboard-state"></span>
+            </button>
+          </div>
+        </div>
+
         <!-- Row 3: Employees Roster in this Company -->
         <div class="space-y-2">
           <div class="flex items-center justify-between">
@@ -1532,6 +1552,18 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
                   : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700/60"><i data-lucide="clock" class="w-3 h-3"></i> دوام عادي</span>`
                 }
               </div>
+              <div class="mt-1.5 flex items-center justify-center gap-1 flex-wrap">
+                <button type="button" onclick="toggleCompanyFeature(${c.id}, 'allow_wfh', ${c.allow_wfh ? 'false' : 'true'})"
+                  class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${c.allow_wfh ? 'bg-purple-500/15 text-purple-300 border-purple-500/30 hover:bg-purple-500/25' : 'bg-slate-800/70 text-slate-500 border-slate-700 hover:text-slate-300'}"
+                  title="${c.allow_wfh ? 'إيقاف صفحة العمل من المنزل لهذه الشركة' : 'تفعيل صفحة العمل من المنزل لهذه الشركة'}">
+                  🏠 ${c.allow_wfh ? 'من المنزل: مفعل' : 'من المنزل: مقفول'}
+                </button>
+                <button type="button" onclick="toggleCompanyFeature(${c.id}, 'allow_leaderboard', ${c.allow_leaderboard ? 'false' : 'true'})"
+                  class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${c.allow_leaderboard ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25' : 'bg-slate-800/70 text-slate-500 border-slate-700 hover:text-slate-300'}"
+                  title="${c.allow_leaderboard ? 'إيقاف مؤشر تقييم الالتزام لهذه الشركة' : 'تفعيل مؤشر تقييم الالتزام لهذه الشركة'}">
+                  🏆 ${c.allow_leaderboard ? 'الالتزام: مفعل' : 'الالتزام: مقفول'}
+                </button>
+              </div>
             </td>
 
             <!-- 6. Subscription / Trial Status -->
@@ -1769,6 +1801,48 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       }
     }
 
+    async function toggleCompanyFeature(companyId, featureKey, explicitValue = undefined) {
+      const c = allCompanies.find(x => x.id === companyId);
+      if (!c) return;
+      const nextVal = explicitValue !== undefined ? !!explicitValue : !c[featureKey];
+      try {
+        const res = await apiRequest(`/api/super-admin/companies/${companyId}/features`, {
+          method: 'PUT',
+          body: JSON.stringify({ [featureKey]: nextVal })
+        });
+        if (res.success) {
+          c.allow_wfh = !!res.allow_wfh;
+          c.allow_leaderboard = !!res.allow_leaderboard;
+          showToast(res.message || 'تم تحديث صلاحيات الميزة بنجاح', 'success');
+          renderCompaniesTable(allCompanies);
+          if (currentDetailsCompanyId === companyId) {
+            updateCompanyDetailsFeaturesUI(c);
+          }
+        } else {
+          showToast(res.error || 'فشل في تحديث الصلاحية', 'danger');
+        }
+      } catch (err) {
+        showToast('حدث خطأ في الاتصال بالسيرفر', 'danger');
+      }
+    }
+
+    function updateCompanyDetailsFeaturesUI(c) {
+      const wfhBtn = document.getElementById('cd-feature-wfh-btn');
+      const wfhState = document.getElementById('cd-feature-wfh-state');
+      const lbBtn = document.getElementById('cd-feature-leaderboard-btn');
+      const lbState = document.getElementById('cd-feature-leaderboard-state');
+      if (wfhBtn && wfhState) {
+        const on = !!c.allow_wfh;
+        wfhBtn.className = `px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${on ? 'bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 border-purple-500/40' : 'bg-slate-900/70 hover:bg-slate-800 text-slate-400 border-slate-700'}`;
+        wfhState.textContent = on ? 'مفعل ✅' : 'مقفول 🔒';
+      }
+      if (lbBtn && lbState) {
+        const on = !!c.allow_leaderboard;
+        lbBtn.className = `px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${on ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/40' : 'bg-slate-900/70 hover:bg-slate-800 text-slate-400 border-slate-700'}`;
+        lbState.textContent = on ? 'مفعل ✅' : 'مقفول 🔒';
+      }
+    }
+
     async function undoCompanyStep(companyId, companyName) {
       const target = allCompanies.find(c => c.id === companyId);
       const count = target ? (target.undo_count || 0) : 0;
@@ -1971,6 +2045,7 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
 
       // Subscription badge & days
       updateCompanyDetailsModalSubscriptionUI(c);
+      updateCompanyDetailsFeaturesUI(c);
 
       // Suspend button in modal
       const suspBtn = document.getElementById('cd-action-suspend-btn');

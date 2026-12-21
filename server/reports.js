@@ -1,5 +1,5 @@
 const express = require('express');
-const { db, getCurrentMonthString } = require('./database');
+const { db, getCurrentMonthString, getCompanyFeatures } = require('./database');
 const { authenticateToken, requireManager, isManagedEmployee } = require('./auth');
 const { syncMissingAbsencesForMonth, syncAbsencesForDateRange } = require('./absence-sync');
 
@@ -891,6 +891,9 @@ router.get('/leaderboard', authenticateToken, (req, res) => {
   try {
     const month = req.query.month || getCurrentMonthString();
     const managerId = req.user.manager_id || req.user.id;
+    if (!getCompanyFeatures(managerId).leaderboard) {
+      return res.status(403).json({ success: false, error: 'ميزة مؤشر تقييم الالتزام غير مفعلة لهذه المنشأة' });
+    }
     const data = getLeaderboardData(month, managerId);
 
     let myRank = null;
@@ -914,6 +917,9 @@ router.get('/my-score', authenticateToken, (req, res) => {
   try {
     const month = req.query.month || getCurrentMonthString();
     const managerId = req.user.manager_id || req.user.id;
+    if (!getCompanyFeatures(managerId).leaderboard) {
+      return res.status(403).json({ success: false, error: 'ميزة مؤشر تقييم الالتزام غير مفعلة لهذه المنشأة' });
+    }
     const employeeId = req.user.role === 'manager' && req.query.employee_id ? parseInt(req.query.employee_id, 10) : req.user.id;
     if (req.user.role === 'manager' && !isManagedEmployee(managerId, employeeId)) {
       return res.status(403).json({ success: false, error: 'غير مصرح بعرض تقييم موظف تابع لمنشأة أخرى' });

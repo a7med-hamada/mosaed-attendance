@@ -274,7 +274,7 @@ function checkAndMarkAutoAbsences() {
       }
 
       const wfhTodayEntry = getEmployeeWorkFromHomeEntry(emp.id, today);
-      const wfhDed = wfhTodayEntry ? getWfhDeductionSettings() : { enabled: false, amount: 0 };
+      const wfhDed = wfhTodayEntry ? getWfhDeductionSettings(emp.manager_id || 1) : { enabled: false, amount: 0 };
       const wfhDedAmt = (wfhDed.enabled && wfhDed.amount > 0) ? wfhDed.amount : 0;
       const wfhNotes = wfhTodayEntry
         ? (wfhTodayEntry.notes ? `عمل من المنزل - ${wfhTodayEntry.notes}` : 'عمل من المنزل')
@@ -811,7 +811,7 @@ router.post('/check-in', authenticateToken, async (req, res) => {
     }
 
     if (wfhEntry) {
-      const wfhDed = getWfhDeductionSettings();
+      const wfhDed = getWfhDeductionSettings(managerId);
       if (wfhDed.enabled && wfhDed.amount > 0) {
         deduction += wfhDed.amount;
         notes += ` (خصم عمل من المنزل: ${wfhDed.amount} ج.م)`;
@@ -1321,7 +1321,7 @@ router.get('/my-today', authenticateToken, (req, res) => {
       assigned_shift_id: empUser ? empUser.shift_id : null,
       is_off_day: isOffDay,
       off_day_reason: offDayReason,
-      work_from_home_enabled: isWorkFromHomeEnabled(),
+      work_from_home_enabled: isWorkFromHomeEnabled(managerId),
       is_work_from_home: !!wfhTodayEntry,
       wfh_notes: wfhTodayEntry ? wfhTodayEntry.notes : null,
       upcoming_wfh_schedules: upcomingWfhSchedules,
@@ -1357,7 +1357,7 @@ router.get('/live-today', authenticateToken, requireManager, (req, res) => {
     checkAndApplyAutoCheckouts();
 
     // Query active employees for this manager with today's record (LEFT JOIN)
-    const wfhEnabled = isWorkFromHomeEnabled();
+    const wfhEnabled = isWorkFromHomeEnabled(managerId);
     const rawRecords = db.prepare(`
       SELECT
         u.id as employee_id, u.employee_code, u.full_name, u.email, u.job_title, u.profile_photo,

@@ -165,7 +165,7 @@ function syncMissingAbsencesForMonth(month, managerId = null) {
         `).get(emp.id, dateStr) : null;
 
         const wfhEntry = (!leave && !absencePerm) ? getEmployeeWorkFromHomeEntry(emp.id, dateStr) : null;
-        const wfhDed = wfhEntry ? getWfhDeductionSettings() : { enabled: false, amount: 0 };
+        const wfhDed = wfhEntry ? getWfhDeductionSettings(targetMgrId) : { enabled: false, amount: 0 };
         const wfhDedAmt = (wfhDed.enabled && wfhDed.amount > 0) ? wfhDed.amount : 0;
         const wfhNotes = wfhEntry
           ? (wfhEntry.notes ? `عمل من المنزل - ${wfhEntry.notes}` : 'عمل من المنزل')

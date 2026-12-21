@@ -9,6 +9,14 @@ const ManagerUI = {
   activeSection: 'dashboard',
   employeeViewMode: 'cards',
 
+  getCompanyFeatures() {
+    const u = (typeof App !== 'undefined' && App.currentUser) || API.getCurrentUser() || {};
+    return {
+      wfh: !u.features || u.features.wfh !== false,
+      leaderboard: !u.features || u.features.leaderboard !== false
+    };
+  },
+
   async init() {
     this.renderSidebar();
     await this.switchSection(this.activeSection);
@@ -49,7 +57,10 @@ const ManagerUI = {
       { id: 'profile', icon: 'user-cog', label: isEn ? 'Profile' : 'الملف الشخصي' }
     ];
 
-    const sections = isLifetime ? allSections.filter(s => s.id !== 'packages') : allSections;
+    const features = this.getCompanyFeatures();
+    let sections = isLifetime ? allSections.filter(s => s.id !== 'packages') : allSections;
+    if (!features.wfh) sections = sections.filter(s => s.id !== 'wfh');
+    if (!features.leaderboard) sections = sections.filter(s => s.id !== 'leaderboard');
 
     if (nav) {
       nav.innerHTML = sections.map(s => `
@@ -99,7 +110,8 @@ const ManagerUI = {
       user.subscription_plan === 'lifetime' ||
       user.subscription_plan === 'open'
     );
-    if (sectionId === 'packages' && isLifetime) {
+    const features = this.getCompanyFeatures();
+    if ((sectionId === 'packages' && isLifetime) || (sectionId === 'wfh' && !features.wfh) || (sectionId === 'leaderboard' && !features.leaderboard)) {
       sectionId = 'dashboard';
     }
     this.activeSection = sectionId;
@@ -185,10 +197,6 @@ const ManagerUI = {
             <button onclick="ManagerUI.openAddEmployeeModal()" class="px-3.5 py-2 rounded-xl bg-emerald-grad hover:opacity-95 text-white text-xs font-bold shadow-md shadow-emerald-500/25 flex items-center gap-1.5 whitespace-nowrap">
               <i data-lucide="user-plus" class="w-4 h-4"></i> + إضافة موظف
             </button>
-            <label class="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-400 cursor-pointer bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2 rounded-xl whitespace-nowrap">
-              <input type="checkbox" id="live-auto-refresh-check" ${isLiveAutoRefresh ? 'checked' : ''} onchange="ManagerUI.toggleAutoRefresh(this.checked)" class="rounded text-blue-600 focus:ring-blue-500" />
-              <span>تحديث تلقائي (8ث)</span>
-            </label>
           </div>
         </div>
 
@@ -223,15 +231,13 @@ const ManagerUI = {
 
     if (window.lucide) lucide.createIcons();
     await this.loadLiveFeed();
-    await this.loadPendingAdvancesBanner();
+    await this.loadPendingAdvancesBanner(true);
     this.refreshUndoButton();
 
-    if (isLiveAutoRefresh) {
-      managerLiveTimer = setInterval(() => {
-        this.loadLiveFeed(true);
-        this.loadPendingAdvancesBanner();
-      }, 8000);
-    }
+    managerLiveTimer = setInterval(() => {
+      this.loadLiveFeed(true);
+      this.loadPendingAdvancesBanner(true);
+    }, 8000);
   },
 
   async refreshUndoButton() {
@@ -282,12 +288,12 @@ const ManagerUI = {
     }
   },
 
-  async loadPendingAdvancesBanner() {
+  async loadPendingAdvancesBanner(silent = true) {
     const banner = document.getElementById('mgr-pending-advances-banner');
     if (!banner) return;
 
     try {
-      const res = await API.getAdvances({ status: 'pending' });
+      const res = await API.getAdvances({ status: 'pending' }, { silent: true });
       const pendingAdvances = res.advances || [];
 
       if (pendingAdvances.length === 0) {
@@ -372,9 +378,13 @@ const ManagerUI = {
   async loadEmployeeOfMonthBanner() {
     const bannerContainer = document.getElementById('mgr-employee-of-month-banner');
     if (!bannerContainer) return;
+    if (!this.getCompanyFeatures().leaderboard) {
+      bannerContainer.innerHTML = '';
+      return;
+    }
 
     try {
-      const res = await API.getLeaderboard();
+      const res = await API.getLeaderboard(null, { silent: true });
       const top = res.employeeOfTheMonth;
       if (!top || !top.employee) {
         bannerContainer.innerHTML = '';
@@ -458,7 +468,7 @@ const ManagerUI = {
 
   async loadLiveFeed(silent = false) {
     try {
-      const res = await API.getLiveToday();
+      const res = await API.getLiveToday({ silent: true });
       const m = res.metrics;
       const records = res.records || [];
       const checklist = res.checklist || {};

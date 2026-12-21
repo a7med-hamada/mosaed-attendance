@@ -118,7 +118,8 @@ router.get('/companies', authenticateSuperAdmin, async (req, res) => {
     const managers = db.prepare(`
       SELECT
         u.id, u.employee_code, u.full_name, u.email, u.phone, u.role,
-        u.is_active, u.created_at, u.subscription_plan, u.trial_days, u.subscription_expires_at
+        u.is_active, u.created_at, u.subscription_plan, u.trial_days, u.subscription_expires_at,
+        u.allow_wfh, u.allow_leaderboard
       FROM users u
       WHERE u.role = 'manager'
       ORDER BY u.created_at DESC
@@ -204,6 +205,8 @@ router.get('/companies', authenticateSuperAdmin, async (req, res) => {
         schedule_mode: scheduleMode,
         shift_count: shiftCount,
         shifts: shifts,
+        allow_wfh: mgr.allow_wfh !== 0,
+        allow_leaderboard: mgr.allow_leaderboard !== 0,
         undo_count: getUndoCount(mgr.id),
         latest_undo: getLatestUndoMetadata(mgr.id)
       };
@@ -1123,6 +1126,52 @@ router.post('/backups/restore', authenticateSuperAdmin, async (req, res) => {
   } catch (error) {
     console.error('Super admin restore backup error:', error);
     res.status(error.statusCode || 500).json({ success: false, error: error.message || 'فشل استعادة بيانات الشركة من النسخة الاحتياطية' });
+  }
+});
+
+// PUT /api/super-admin/companies/:id/features - Toggle per-company access to WFH & Leaderboard modules
+router.put('/companies/:id/features', authenticateSuperAdmin, (req, res) => {
+  try {
+    const managerId = parseInt(req.params.id, 10);
+    const manager = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'manager'").get(managerId);
+    if (!manager) {
+      return res.status(404).json({ success: false, error: 'الشركة غير موجودة' });
+    }
+
+    const nextWfh = req.body.allow_wfh !== undefined
+      ? (req.body.allow_wfh ? 1 : 0)
+      : (manager.allow_wfh !== 0 ? 1 : 0);
+    const nextLeaderboard = req.body.allow_leaderboard !== undefined
+      ? (req.body.allow_leaderboard ? 1 : 0)
+      : (manager.allow_leaderboard !== 0 ? 1 : 0);
+
+    db.prepare(`
+      UPDATE users SET allow_wfh = ?, allow_leaderboard = ?
+      WHERE id = ? OR parent_manager_id = ?
+    `).run(nextWfh, nextLeaderboard, managerId, managerId);
+
+    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    logAudit(
+      0,
+      'SuperAdmin',
+      'UPDATE_COMPANY_FEATURES',
+      'users',
+      managerId,
+      { allow_wfh: manager.allow_wfh !== 0, allow_leaderboard: manager.allow_leaderboard !== 0 },
+      { allow_wfh: nextWfh === 1, allow_leaderboard: nextLeaderboard === 1 },
+      `تحديث صلاحيات مميزات الشركة (${manager.full_name}): العمل من المنزل=${nextWfh === 1 ? 'مفعل' : 'معطل'}، مؤشر الالتزام=${nextLeaderboard === 1 ? 'مفعل' : 'معطل'}`,
+      clientIp
+    );
+
+    res.json({
+      success: true,
+      allow_wfh: nextWfh === 1,
+      allow_leaderboard: nextLeaderboard === 1,
+      message: 'تم تحديث صلاحيات المميزات للمنشأة بنجاح'
+    });
+  } catch (error) {
+    console.error('Super admin update features error:', error);
+    res.status(500).json({ success: false, error: 'فشل في تحديث صلاحيات المنشأة' });
   }
 });
 

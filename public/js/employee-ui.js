@@ -53,13 +53,22 @@ const EmployeeUI = {
     setInterval(updateTime, 1000);
   },
 
+  getCompanyFeatures() {
+    const u = (typeof App !== 'undefined' && App.currentUser) || API.getCurrentUser() || {};
+    return {
+      wfh: !u.features || u.features.wfh !== false,
+      leaderboard: !u.features || u.features.leaderboard !== false
+    };
+  },
+
   renderTabs() {
     const nav = document.getElementById('employee-subnav');
     const mobileNav = document.getElementById('mobile-drawer-nav-list');
     if (!nav && !mobileNav) return;
 
     // Subnavigation: Attendance, Leaderboard, History, Leaves, Finances, Profile
-    const tabs = [
+    const features = this.getCompanyFeatures();
+    const allTabs = [
       { id: 'attendance', icon: 'clock', label: 'الحضور (Attendance)' },
       { id: 'leaderboard', icon: 'award', label: 'مؤشر الالتزام (Score)' },
       { id: 'history', icon: 'calendar', label: 'سجل الحضور (History)' },
@@ -67,6 +76,7 @@ const EmployeeUI = {
       { id: 'finances', icon: 'wallet-cards', label: 'المرتب والسلف (Payroll)' },
       { id: 'profile', icon: 'user', label: 'الملف الشخصي (Profile)' }
     ];
+    const tabs = features.leaderboard ? allTabs : allTabs.filter(t => t.id !== 'leaderboard');
 
     if (nav) {
       nav.innerHTML = tabs.map(tab => `
@@ -104,6 +114,9 @@ const EmployeeUI = {
   switchTab(tabId) {
     if (typeof App !== 'undefined' && typeof App.closeMobileMenu === 'function') {
       App.closeMobileMenu();
+    }
+    if (tabId === 'leaderboard' && !this.getCompanyFeatures().leaderboard) {
+      tabId = 'attendance';
     }
     this.activeTab = tabId;
     this.renderTabs();
@@ -1986,6 +1999,10 @@ const EmployeeUI = {
   async loadEmployeeScoreCard() {
     const cardEl = document.getElementById('emp-score-card');
     if (!cardEl) return;
+    if (!this.getCompanyFeatures().leaderboard) {
+      cardEl.innerHTML = '';
+      return;
+    }
 
     try {
       const res = await API.getMyScore();

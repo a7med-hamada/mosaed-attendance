@@ -1,5 +1,5 @@
 const express = require('express');
-const { db, getTodayString } = require('./database');
+const { db, getTodayString, getCompanyFeatures } = require('./database');
 const { authenticateToken, requireManager, isManagedEmployee } = require('./auth');
 
 const router = express.Router();
@@ -416,15 +416,17 @@ router.get('/morning-briefing', authenticateToken, requireManager, (req, res) =>
 
     let topEmployee = null;
     try {
-      const reportsModule = require('./reports');
-      if (reportsModule.getLeaderboardData) {
-        const lb = reportsModule.getLeaderboardData(today.substring(0, 7), req.user.id);
-        if (lb && lb.employeeOfTheMonth && lb.employeeOfTheMonth.score >= 70) {
-          topEmployee = {
-            name: lb.employeeOfTheMonth.employee.full_name,
-            score: lb.employeeOfTheMonth.score,
-            streak: lb.employeeOfTheMonth.streak
-          };
+      if (getCompanyFeatures(managerId).leaderboard) {
+        const reportsModule = require('./reports');
+        if (reportsModule.getLeaderboardData) {
+          const lb = reportsModule.getLeaderboardData(today.substring(0, 7), managerId);
+          if (lb && lb.employeeOfTheMonth && lb.employeeOfTheMonth.score >= 70) {
+            topEmployee = {
+              name: lb.employeeOfTheMonth.employee.full_name,
+              score: lb.employeeOfTheMonth.score,
+              streak: lb.employeeOfTheMonth.streak
+            };
+          }
         }
       }
     } catch (lbErr) {
@@ -529,15 +531,17 @@ router.post('/morning-briefing/send', authenticateToken, requireManager, async (
 
     let topEmployee = null;
     try {
-      const reportsModule = require('./reports');
-      if (reportsModule.getLeaderboardData) {
-        const lb = reportsModule.getLeaderboardData(today.substring(0, 7), req.user.id);
-        if (lb && lb.employeeOfTheMonth && lb.employeeOfTheMonth.score >= 70) {
-          topEmployee = {
-            name: lb.employeeOfTheMonth.employee.full_name,
-            score: lb.employeeOfTheMonth.score,
-            streak: lb.employeeOfTheMonth.streak
-          };
+      if (getCompanyFeatures(managerId).leaderboard) {
+        const reportsModule = require('./reports');
+        if (reportsModule.getLeaderboardData) {
+          const lb = reportsModule.getLeaderboardData(today.substring(0, 7), managerId);
+          if (lb && lb.employeeOfTheMonth && lb.employeeOfTheMonth.score >= 70) {
+            topEmployee = {
+              name: lb.employeeOfTheMonth.employee.full_name,
+              score: lb.employeeOfTheMonth.score,
+              streak: lb.employeeOfTheMonth.streak
+            };
+          }
         }
       }
     } catch (lbErr) {

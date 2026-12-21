@@ -327,6 +327,10 @@ async function restoreCompanyData(companyIdentifier, specificBackupId = null, op
   const allUserIds = [...new Set([...snapshotUserIds, ...liveUserIds])];
   const liveSubMgrIds = db.prepare(`SELECT id FROM users WHERE role = 'manager' AND parent_manager_id = ?`).all(targetMgrId).map(r => r.id);
   const allMgrIds = [...new Set([targetMgrId, ...subManagers.map(m => m.id), ...liveSubMgrIds])];
+  const liveMgrPolicy = db.prepare(`
+    SELECT is_active, subscription_plan, trial_days, subscription_expires_at, allow_wfh, allow_leaderboard
+    FROM users WHERE id = ?
+  `).get(targetMgrId);
 
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN IMMEDIATE;');
@@ -375,9 +379,15 @@ async function restoreCompanyData(companyIdentifier, specificBackupId = null, op
       return rows.length;
     }
 
-    // 3. Restore Manager, Branch Sub-Managers & Employees
-    if (manager) insertDynamic('users', [manager]);
-    insertDynamic('users', subManagers);
+    // 3. Restore Manager, Branch Sub-Managers & Employees (preserving live Super Admin flags/subscription if active)
+    if (manager) {
+      const mergedMgr = liveMgrPolicy ? { ...manager, ...liveMgrPolicy } : manager;
+      insertDynamic('users', [mergedMgr]);
+    }
+    const mergedSubMgrs = liveMgrPolicy
+      ? subManagers.map(m => ({ ...m, allow_wfh: liveMgrPolicy.allow_wfh, allow_leaderboard: liveMgrPolicy.allow_leaderboard }))
+      : subManagers;
+    insertDynamic('users', mergedSubMgrs);
     insertDynamic('users', employees);
 
     // 4. Restore Workplaces, Shifts, Schedules, Departments, Holidays

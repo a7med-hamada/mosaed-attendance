@@ -538,6 +538,16 @@ try {
     db.exec(`ALTER TABLE holidays ADD COLUMN manager_id INTEGER DEFAULT 1;`);
     db.exec(`UPDATE holidays SET manager_id = 1 WHERE manager_id IS NULL;`);
   }
+
+  const userFeatureCols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
+  if (!userFeatureCols.includes('allow_wfh')) {
+    db.exec(`ALTER TABLE users ADD COLUMN allow_wfh INTEGER DEFAULT 1;`);
+    db.exec(`UPDATE users SET allow_wfh = 1 WHERE role = 'manager' AND allow_wfh IS NULL;`);
+  }
+  if (!userFeatureCols.includes('allow_leaderboard')) {
+    db.exec(`ALTER TABLE users ADD COLUMN allow_leaderboard INTEGER DEFAULT 1;`);
+    db.exec(`UPDATE users SET allow_leaderboard = 1 WHERE role = 'manager' AND allow_leaderboard IS NULL;`);
+  }
 } catch (migErr) {
   console.error('Migration error:', migErr);
 }
@@ -815,6 +825,27 @@ function getCompanySettingsMapForManager(managerId = 1) {
   return map;
 }
 
+/**
+ * Return Super-Admin-controlled feature flags (`wfh`, `leaderboard`) for a company.
+ * Existing companies default to enabled (1); newly registered companies default to disabled (0).
+ */
+function getCompanyFeatures(managerId) {
+  try {
+    const rawId = managerId ? parseInt(managerId, 10) : 1;
+    let row = db.prepare(`SELECT id, parent_manager_id, allow_wfh, allow_leaderboard FROM users WHERE id = ?`).get(rawId);
+    if (row && row.parent_manager_id) {
+      const parentRow = db.prepare(`SELECT id, allow_wfh, allow_leaderboard FROM users WHERE id = ?`).get(row.parent_manager_id);
+      if (parentRow) row = parentRow;
+    }
+    return {
+      wfh: !row || row.allow_wfh !== 0,
+      leaderboard: !row || row.allow_leaderboard !== 0
+    };
+  } catch {
+    return { wfh: true, leaderboard: true };
+  }
+}
+
 module.exports = {
   db,
   logAudit,
@@ -827,5 +858,6 @@ module.exports = {
   getCurrentMonthString,
   getCompanySetting,
   setCompanySetting,
-  getCompanySettingsMapForManager
+  getCompanySettingsMapForManager,
+  getCompanyFeatures
 };

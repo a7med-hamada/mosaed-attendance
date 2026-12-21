@@ -224,8 +224,8 @@ const API = {
     return this.request('/attendance/my-today');
   },
 
-  getLiveToday() {
-    return this.request('/attendance/live-today');
+  getLiveToday(options = {}) {
+    return this.request('/attendance/live-today', { silent: true, ...options });
   },
 
   getHistory(params = {}) {
@@ -497,9 +497,9 @@ const API = {
   },
 
   // Gamification & Attendance Score (لوحة الشرف وموظف الشهر ومؤشر الالتزام)
-  getLeaderboard(month) {
+  getLeaderboard(month, options = {}) {
     const qs = month ? `?month=${month}` : '';
-    return this.request(`/reports/leaderboard${qs}`);
+    return this.request(`/reports/leaderboard${qs}`, options);
   },
 
   getMyScore(month, employeeId) {
@@ -511,9 +511,9 @@ const API = {
   },
 
   // Salary Advances (السلف والمسحوبات)
-  getAdvances(params = {}) {
+  getAdvances(params = {}, options = {}) {
     const qs = new URLSearchParams(params).toString();
-    return this.request(`/advances?${qs}`);
+    return this.request(`/advances?${qs}`, options);
   },
 
   getAdvanceEligibility(month = '') {

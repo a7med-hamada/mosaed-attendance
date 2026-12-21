@@ -309,9 +309,6 @@
                   <tr>
                     <th class="py-3.5 px-4">الشركة والمنشأة</th>
                     <th class="py-3.5 px-4">المدير المسئول</th>
-                    <th class="py-3.5 px-4">رقم الهاتف</th>
-                    <th class="py-3.5 px-4">البريد الإلكتروني</th>
-                    <th class="py-3.5 px-4 text-center">الموظفين</th>
                     <th class="py-3.5 px-4 text-center">الاشتراك / التجربة</th>
                     <th class="py-3.5 px-4 text-center">الحالة</th>
                     <th class="py-3.5 px-4 text-center">تاريخ التسجيل</th>
@@ -320,7 +317,7 @@
                 </thead>
                 <tbody id="companies-table-body" class="divide-y divide-slate-800/60 text-slate-300">
                   <tr>
-                    <td colspan="9" class="py-8 text-center text-slate-500">
+                    <td colspan="6" class="py-8 text-center text-slate-500">
                       جاري تحميل بيانات المنشآت...
                     </td>
                   </tr>
@@ -798,9 +795,14 @@
 
       </div>
 
-      <!-- Modal Footer (Action buttons: Edit, Suspend, Delete) -->
+      <!-- Modal Footer (All company edit & action controls inside Details Modal) -->
       <div class="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <!-- Step-by-step Undo (per company) -->
+          <button id="cd-action-undo-btn" type="button" onclick="triggerCompanyUndoFromDetails()"
+            class="px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border">
+          </button>
+
           <!-- Suspend / Activate -->
           <button id="cd-action-suspend-btn" onclick="triggerCompanySuspendFromDetails()"
             class="px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border">
@@ -1451,7 +1453,7 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
 
     async function loadCompanies() {
       const tbody = document.getElementById('companies-table-body');
-      tbody.innerHTML = `<tr><td colspan="9" class="py-8 text-center text-slate-500">جاري تحميل بيانات المنشآت...</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-500">جاري تحميل بيانات المنشآت...</td></tr>`;
 
       try {
         const res = await apiRequest('/api/super-admin/companies');
@@ -1459,10 +1461,10 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
           allCompanies = res.companies;
           renderCompaniesTable(allCompanies);
         } else {
-          tbody.innerHTML = `<tr><td colspan="9" class="py-8 text-center text-rose-400">${res.error || 'فشل في تحميل الشركات'}</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-rose-400">${res.error || 'فشل في تحميل الشركات'}</td></tr>`;
         }
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="9" class="py-8 text-center text-rose-400">حدث خطأ في تحميل البيانات</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-rose-400">حدث خطأ في تحميل البيانات</td></tr>`;
       }
     }
 
@@ -1471,7 +1473,7 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       if (!tbody) return;
 
       if (companies.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="9" class="py-12 text-center text-slate-500 text-xs font-bold">لا توجد منشآت مطابقة للبحث</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="py-12 text-center text-slate-500 text-xs font-bold">لا توجد منشآت مطابقة للبحث</td></tr>`;
         return;
       }
 
@@ -1489,95 +1491,31 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
             <!-- 1. Company Name -->
             <td class="py-3.5 px-4 font-bold text-white">
               <div class="flex items-center gap-2.5">
-                <div class="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center text-emerald-400 font-bold border border-slate-700">
+                <div class="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center text-emerald-400 font-bold border border-slate-700 flex-shrink-0">
                   <i data-lucide="building" class="w-4 h-4"></i>
                 </div>
                 <div>
                   <span class="block text-sm font-black text-white">${c.company_name}</span>
-                  <div class="flex items-center gap-1.5 mt-0.5">
-                    <span class="text-[10px] text-slate-400 font-mono">${c.workplace_name} • ${c.employee_code}</span>
-                    ${c.schedule_mode === 'shifts' ? `
-                      <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                        ${c.shift_count || 0} فترات
-                      </span>
-                    ` : `
-                      <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-800 text-slate-400">
-                        فترة واحدة
-                      </span>
-                    `}
-                  </div>
+                  <span class="text-[10px] text-slate-400 font-mono">${c.workplace_name} • ${c.employee_code}</span>
                 </div>
               </div>
             </td>
 
             <!-- 2. Manager Name -->
-            <td class="py-3.5 px-4 font-bold text-slate-200">
+            <td class="py-3.5 px-4 font-bold text-slate-200 whitespace-nowrap">
               ${c.full_name}
             </td>
 
-            <!-- 3. Phone & WhatsApp -->
-            <td class="py-3.5 px-4 whitespace-nowrap">
-              ${c.phone ? `
-                <div class="flex items-center gap-1.5 font-mono">
-                  <span class="text-slate-300 font-bold">${c.phone}</span>
-                  <a href="https://wa.me/${c.phone.replace(/[^0-9]/g, '')}" target="_blank" title="محادثة واتساب"
-                    class="p-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 transition-all">
-                    <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
-                  </a>
-                  <a href="tel:${c.phone}" title="اتصال هاتفي"
-                    class="p-1 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/20 transition-all">
-                    <i data-lucide="phone" class="w-3.5 h-3.5"></i>
-                  </a>
-                </div>
-              ` : `
-                <span class="text-slate-500 italic">غير مسجل</span>
-              `}
-            </td>
-
-            <!-- 4. Email -->
-            <td class="py-3.5 px-4 font-mono text-slate-400">
-              <a href="mailto:${c.email}" class="hover:text-emerald-400 hover:underline transition-colors">${c.email}</a>
-            </td>
-
-            <!-- 5. Employees & Shifts Count -->
-            <td class="py-3.5 px-4 text-center">
-              <button onclick="openEmployeesModal(${c.id}, '${c.company_name}', '${c.full_name}')"
-                class="px-2.5 py-1 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 border border-purple-500/20 font-bold font-mono text-xs inline-flex items-center gap-1 transition-all" title="عرض موظفي الشركة">
-                <i data-lucide="users" class="w-3.5 h-3.5"></i>
-                <span>${c.employee_count} موظف</span>
-              </button>
-              <div class="mt-1">
-                ${c.schedule_mode === 'shifts'
-                  ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20"><i data-lucide="layers" class="w-3 h-3"></i> ${c.shift_count || 0} ورديات</span>`
-                  : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700/60"><i data-lucide="clock" class="w-3 h-3"></i> دوام عادي</span>`
-                }
-              </div>
-              <div class="mt-1.5 flex items-center justify-center gap-1 flex-wrap">
-                <button type="button" onclick="toggleCompanyFeature(${c.id}, 'allow_wfh', ${c.allow_wfh ? 'false' : 'true'})"
-                  class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${c.allow_wfh ? 'bg-purple-500/15 text-purple-300 border-purple-500/30 hover:bg-purple-500/25' : 'bg-slate-800/70 text-slate-500 border-slate-700 hover:text-slate-300'}"
-                  title="${c.allow_wfh ? 'إيقاف صفحة العمل من المنزل لهذه الشركة' : 'تفعيل صفحة العمل من المنزل لهذه الشركة'}">
-                  🏠 ${c.allow_wfh ? 'من المنزل: مفعل' : 'من المنزل: مقفول'}
-                </button>
-                <button type="button" onclick="toggleCompanyFeature(${c.id}, 'allow_leaderboard', ${c.allow_leaderboard ? 'false' : 'true'})"
-                  class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${c.allow_leaderboard ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25' : 'bg-slate-800/70 text-slate-500 border-slate-700 hover:text-slate-300'}"
-                  title="${c.allow_leaderboard ? 'إيقاف مؤشر تقييم الالتزام لهذه الشركة' : 'تفعيل مؤشر تقييم الالتزام لهذه الشركة'}">
-                  🏆 ${c.allow_leaderboard ? 'الالتزام: مفعل' : 'الالتزام: مقفول'}
-                </button>
-              </div>
-            </td>
-
-            <!-- 6. Subscription / Trial Status -->
+            <!-- 3. Subscription / Trial Status -->
             <td class="py-3.5 px-4 text-center whitespace-nowrap">
               ${(c.subscription_plan === 'lifetime' || c.subscription_plan === 'open') ? `
                 <span class="px-2.5 py-1 rounded-full text-[11px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm shadow-amber-500/10">
                   باقة مفتوحة (مدى الحياة) ⭐
                 </span>
               ` : c.subscription_plan === 'trial' ? `
-                <div class="inline-flex flex-col items-center">
-                  <span class="px-2.5 py-1 rounded-lg text-[10px] font-bold ${c.is_trial_expired ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}">
-                    ${c.is_trial_expired ? 'انتهت التجربة' : `تجريبي (${c.trial_days_remaining} يوم)`}
-                  </span>
-                </div>
+                <span class="px-2.5 py-1 rounded-lg text-[10px] font-bold ${c.is_trial_expired ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}">
+                  ${c.is_trial_expired ? 'انتهت التجربة' : `تجريبي (${c.trial_days_remaining} يوم)`}
+                </span>
               ` : `
                 <span class="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-blue-500/15 text-blue-300 border border-blue-500/30">
                   ${planLabels[c.subscription_plan] || c.subscription_plan} (${c.trial_days_remaining || 0} يوم)
@@ -1585,7 +1523,7 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
               `}
             </td>
 
-            <!-- 7. Account Status -->
+            <!-- 4. Account Status -->
             <td class="py-3.5 px-4 text-center whitespace-nowrap">
               ${c.is_active ? `
                 <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 inline-flex items-center gap-1">
@@ -1600,59 +1538,19 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
               `}
             </td>
 
-            <!-- 8. Registration Date -->
+            <!-- 5. Registration Date -->
             <td class="py-3.5 px-4 text-center font-mono text-slate-400 whitespace-nowrap">
               ${regFormatted}
             </td>
 
-            <!-- 9. Actions -->
+            <!-- 6. Action: View Details Only -->
             <td class="py-3.5 px-4 text-center whitespace-nowrap">
-              <div class="flex items-center justify-center gap-1.5">
-                <!-- View Details Button (زر تفاصيل المنشأة سميه عرض) -->
-                <button onclick="openCompanyDetailsModal(${c.id})"
-                  class="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-bold inline-flex items-center gap-1 transition-all shadow-sm"
-                  title="عرض التفاصيل وإدارة الباقات والأيام">
-                  <i data-lucide="eye" class="w-3.5 h-3.5"></i>
-                  <span>عرض</span>
-                </button>
-
-                <!-- Step-by-step Undo Button (per company) -->
-                <button onclick="undoCompanyStep(${c.id}, '${String(c.company_name || '').replace(/'/g, '')}')"
-                  ${(c.undo_count || 0) === 0 ? 'disabled' : ''}
-                  class="px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-all border ${(c.undo_count || 0) > 0 ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30 cursor-pointer' : 'bg-slate-800/60 text-slate-600 border-slate-800 cursor-not-allowed opacity-50'}"
-                  title="${(c.undo_count || 0) > 0 ? `تراجع عن آخر تعديل/حذف (${c.latest_undo ? c.latest_undo.summary : ''})` : 'لا توجد خطوات تراجع متاحة (مقفول)'}">
-                  <i data-lucide="${(c.undo_count || 0) > 0 ? 'rotate-ccw' : 'lock'}" class="w-3.5 h-3.5"></i>
-                  <span>${(c.undo_count || 0) > 0 ? `تراجع (${c.undo_count})` : 'مقفول'}</span>
-                </button>
-
-                <!-- Toggle Suspend Button -->
-                <button onclick="toggleCompanyStatus(${c.id}, ${c.is_active ? 0 : 1}, '${c.company_name}')"
-                  class="p-2 rounded-xl text-xs font-bold transition-all border ${c.is_active ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border-amber-500/20' : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/20'}"
-                  title="${c.is_active ? 'تجميد وقفل الحساب' : 'تفعيل وإلغاء القفل'}">
-                  <i data-lucide="${c.is_active ? 'lock' : 'unlock'}" class="w-3.5 h-3.5"></i>
-                </button>
-
-                <!-- Edit Details Button -->
-                <button onclick="openEditModal(${c.id})"
-                  class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-bold transition-all"
-                  title="تعديل بيانات المنشأة">
-                  <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
-                </button>
-
-                <!-- Change Password Button -->
-                <button onclick="openChangePasswordModal(${c.id})"
-                  class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 text-xs font-bold transition-all"
-                  title="تغيير كلمة مرور المدير">
-                  <i data-lucide="key" class="w-3.5 h-3.5"></i>
-                </button>
-
-                <!-- Permanent Delete Button -->
-                <button onclick="openDeleteModal(${c.id}, '${c.company_name}', ${c.employee_count})"
-                  class="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/25 text-rose-400 border border-rose-500/20 text-xs font-bold transition-all"
-                  title="حذف الشركة نهائياً (برمز الحماية)">
-                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                </button>
-              </div>
+              <button onclick="openCompanyDetailsModal(${c.id})"
+                class="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-bold inline-flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                title="عرض كافة التفاصيل والتحكم والتعديل">
+                <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                <span>عرض</span>
+              </button>
             </td>
           </tr>
         `;
@@ -1843,6 +1741,31 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       }
     }
 
+    function updateCompanyDetailsUndoUI(c) {
+      const btn = document.getElementById('cd-action-undo-btn');
+      if (!btn || !c) return;
+      const count = c.undo_count || 0;
+      if (count > 0) {
+        btn.disabled = false;
+        btn.className = 'px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer';
+        btn.title = c.latest_undo && c.latest_undo.summary ? `استعادة الحالة قبل: ${c.latest_undo.summary}` : 'استعادة آخر تعديل أو حذف';
+        btn.innerHTML = `<i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> <span>تراجع (${count})</span>`;
+      } else {
+        btn.disabled = true;
+        btn.className = 'px-3.5 py-2 rounded-xl bg-slate-800/70 text-slate-500 border border-slate-700/60 text-xs font-bold flex items-center gap-1.5 transition-all cursor-not-allowed opacity-60';
+        btn.title = 'لا توجد خطوات سابقة للاستعادة (مقفول)';
+        btn.innerHTML = `<i data-lucide="lock" class="w-3.5 h-3.5"></i> <span>تراجع (مقفول)</span>`;
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    async function triggerCompanyUndoFromDetails() {
+      if (!currentDetailsCompanyId) return;
+      const c = allCompanies.find(x => x.id === currentDetailsCompanyId);
+      if (!c) return;
+      await undoCompanyStep(c.id, c.company_name || c.full_name || '');
+    }
+
     async function undoCompanyStep(companyId, companyName) {
       const target = allCompanies.find(c => c.id === companyId);
       const count = target ? (target.undo_count || 0) : 0;
@@ -1862,10 +1785,16 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
         });
         if (res.success) {
           showToast(res.message || 'تمت الاستعادة بنجاح', 'success');
-          loadAllData();
+          await loadAllData();
+          if (currentDetailsCompanyId === companyId) {
+            await openCompanyDetailsModal(companyId);
+          }
         } else {
           showToast(res.error || 'لا توجد خطوات سابقة للاستعادة', 'warning');
-          loadAllData();
+          await loadAllData();
+          if (currentDetailsCompanyId === companyId) {
+            await openCompanyDetailsModal(companyId);
+          }
         }
       } catch (err) {
         showToast('حدث خطأ أثناء استعادة بيانات الشركة', 'danger');
@@ -2046,6 +1975,7 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       // Subscription badge & days
       updateCompanyDetailsModalSubscriptionUI(c);
       updateCompanyDetailsFeaturesUI(c);
+      updateCompanyDetailsUndoUI(c);
 
       // Suspend button in modal
       const suspBtn = document.getElementById('cd-action-suspend-btn');

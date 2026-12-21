@@ -588,7 +588,7 @@
   </div>
 
   <!-- ============================================================ -->
-  <!-- 2.5 COMPANY FULL DETAILS & SUBSCRIPTIONS MODAL (عرض تفاصيل المنشأة) -->
+  <!-- 2.5 COMPANY READ-ONLY DETAILS MODAL (عرض تفاصيل المنشأة فقط) -->
   <!-- ============================================================ -->
   <div id="company-details-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
     <div class="bg-slate-900 rounded-3xl max-w-4xl w-full p-5 sm:p-6 border border-slate-800 shadow-2xl space-y-5 max-h-[92vh] flex flex-col">
@@ -603,25 +603,26 @@
             <p id="cd-workplace-sub" class="text-xs text-slate-400 font-mono"></p>
           </div>
         </div>
-        <button onclick="closeCompanyDetailsModal()" class="p-1.5 text-slate-400 hover:text-white rounded-xl bg-slate-800/80">
+        <button onclick="closeCompanyDetailsModal()" class="p-1.5 text-slate-400 hover:text-white rounded-xl bg-slate-800/80 cursor-pointer">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
 
-      <!-- Modal Body (Scrollable) -->
+      <!-- Modal Body (Scrollable - Read-Only Details) -->
       <div class="overflow-y-auto custom-scrollbar flex-1 space-y-5 pr-1">
         
         <!-- Row 1: Manager Information & Direct WhatsApp Button -->
         <div class="p-4 sm:p-5 rounded-2xl bg-slate-800/50 border border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div class="space-y-1">
-            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">المدير المسئول للتواصل</span>
-            <div class="flex items-center gap-2">
+          <div class="space-y-1.5">
+            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">المدير المسئول وبيانات التسجيل</span>
+            <div class="flex items-center gap-2 flex-wrap">
               <span id="cd-manager-name" class="text-sm font-black text-white"></span>
               <span id="cd-active-badge"></span>
             </div>
             <div class="flex flex-wrap items-center gap-3 text-xs text-slate-300 font-mono mt-1">
               <span class="flex items-center gap-1"><i data-lucide="phone" class="w-3.5 h-3.5 text-slate-400"></i> <span id="cd-phone"></span></span>
               <span class="flex items-center gap-1"><i data-lucide="mail" class="w-3.5 h-3.5 text-slate-400"></i> <span id="cd-email"></span></span>
+              <span class="flex items-center gap-1 text-slate-400"><i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-400"></i> مسجل: <span id="view-reg-date" class="text-slate-300">-</span></span>
             </div>
           </div>
 
@@ -633,101 +634,20 @@
           </a>
         </div>
 
-        <!-- Row 2: Subscription Package & Days Control (The core requirement) -->
-        <div class="p-5 rounded-2xl bg-gradient-to-br from-slate-800/80 to-slate-900 border border-emerald-500/30 shadow-lg space-y-4">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-700/60">
-            <div>
-              <h5 class="text-sm font-black text-white flex items-center gap-2">
-                <i data-lucide="gem" class="w-4 h-4 text-emerald-400"></i>
-                <span>إدارة الباقة والاشتراك والأيام</span>
-              </h5>
-              <p class="text-[11px] text-slate-400">يمكنك تجديد الباقة عدة مرات تراكمياً أو تعديل عدد الأيام المتبقية بحرية</p>
-            </div>
-            
+        <!-- Row 2: Read-Only Subscription & Feature Summary -->
+        <div class="p-4 rounded-2xl bg-slate-800/40 border border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-center gap-3 flex-wrap">
             <div class="flex items-center gap-2">
-              <span id="cd-plan-badge" class="px-3 py-1 rounded-full text-xs font-bold font-mono"></span>
-              <div class="text-right">
-                <span class="text-[10px] text-slate-400 block">المتبقي:</span>
-                <span id="cd-days-remaining" class="text-base font-black font-mono"></span>
-              </div>
+              <i data-lucide="gem" class="w-4 h-4 text-emerald-400"></i>
+              <span class="text-xs font-bold text-slate-300">حالة الباقة:</span>
+              <span id="view-plan-badge" class="px-3 py-1 rounded-full text-xs font-bold font-mono"></span>
+            </div>
+            <div class="text-xs font-mono flex items-center gap-1.5">
+              <span class="text-slate-400">المتبقي:</span>
+              <span id="view-days-remaining" class="font-black"></span>
             </div>
           </div>
-
-          <!-- Quick Subscription Renewal Buttons (Stackable) -->
-          <div>
-            <label class="block text-xs font-bold text-slate-300 mb-2">
-              تفعيل وتجديد الباقات (يتم تمديد الأيام فوراً وبشكل تراكمي):
-            </label>
-            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-              <button onclick="extendSubscription(30, 'monthly')"
-                class="p-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 hover:border-emerald-500/50 transition-all text-center group">
-                <span class="block text-xs font-black text-emerald-400 group-hover:scale-105 transition-transform">+ شهر (30 يوم)</span>
-                <span class="text-xs font-bold text-emerald-300 block mt-1">75 ج.م</span>
-                <span class="text-[10px] text-slate-400 font-mono mt-0.5 block">باقة شهرية</span>
-              </button>
-
-              <button onclick="extendSubscription(90, 'quarterly')"
-                class="p-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 hover:border-emerald-500/50 transition-all text-center group">
-                <span class="block text-xs font-black text-amber-400 group-hover:scale-105 transition-transform">+ 3 شهور (90 يوم)</span>
-                <span class="text-xs font-bold text-amber-300 block mt-1">180 ج.م</span>
-                <span class="text-[10px] text-slate-400 font-mono mt-0.5 block">ربع سنوي</span>
-              </button>
-
-              <button onclick="extendSubscription(180, 'semi_annual')"
-                class="p-3 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-white border border-purple-500/30 hover:border-purple-500 transition-all text-center group relative overflow-hidden">
-                <span class="absolute top-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-black bg-purple-500/30 text-purple-300">خصم 25%</span>
-                <span class="block text-xs font-black text-purple-300 group-hover:scale-105 transition-transform">+ 6 شهور (180 يوم)</span>
-                <div class="flex items-center justify-center gap-1.5 mt-1">
-                  <span class="text-xs font-black text-purple-200">300 ج.م</span>
-                  <span class="text-[10px] text-slate-400 line-through">400</span>
-                </div>
-                <span class="text-[10px] text-slate-400 font-mono mt-0.5 block">نصف سنوي</span>
-              </button>
-
-              <button onclick="extendSubscription(365, 'annual')"
-                class="p-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-white border-2 border-emerald-500/50 hover:border-emerald-400 transition-all text-center group relative overflow-hidden shadow-sm shadow-emerald-500/20">
-                <span class="absolute top-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-black bg-emerald-500/30 text-emerald-300">خصم 25%</span>
-                <span class="block text-xs font-black text-emerald-300 group-hover:scale-105 transition-transform">+ سنة (365 يوم) ⭐</span>
-                <div class="flex items-center justify-center gap-1.5 mt-1">
-                  <span class="text-xs font-black text-emerald-200">600 ج.م</span>
-                  <span class="text-[10px] text-slate-400 line-through">800</span>
-                </div>
-                <span class="text-[10px] text-emerald-400/80 font-mono mt-0.5 block">أعلى توفير ⭐</span>
-              </button>
-
-              <button onclick="extendSubscription(0, 'lifetime')"
-                class="p-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-white border-2 border-amber-500/50 hover:border-amber-400 transition-all text-center group relative overflow-hidden shadow-sm shadow-amber-500/20 col-span-2 sm:col-span-1">
-                <span class="absolute top-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-500/30 text-amber-300">غير محدود</span>
-                <span class="block text-xs font-black text-amber-300 group-hover:scale-105 transition-transform">باقة مفتوحة ⭐</span>
-                <div class="flex items-center justify-center gap-1.5 mt-1">
-                  <span class="text-xs font-black text-amber-200">مدى الحياة</span>
-                </div>
-                <span class="text-[10px] text-amber-400/80 font-mono mt-0.5 block">اشتراك دائم️</span>
-              </button>
-            </div>
-            <p class="text-[10px] text-slate-400 mt-1.5 font-medium">ملاحظة: الضغط مرتين على باقة السنة يمنحه سنتين (730 يوم)، وباقة مدى الحياة تجعل الحساب مفتوحاً بشكل دائم بدون انتهاء.</p>
-          </div>
-
-          <!-- Fine-tuning Days Control (+ / - / Custom Input) -->
-          <div class="pt-3 border-t border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="flex items-center gap-1.5">
-              <span class="text-xs font-bold text-slate-300 ml-1">تعديل سريع:</span>
-              <button onclick="adjustDays(-1)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400 border border-slate-700 text-xs font-mono font-bold" title="إنقاص يوم واحد">-1 يوم</button>
-              <button onclick="adjustDays(1)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-emerald-500/20 text-emerald-400 border border-slate-700 text-xs font-mono font-bold" title="زيادة يوم واحد">+1 يوم</button>
-              <button onclick="adjustDays(-7)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400 border border-slate-700 text-xs font-mono font-bold" title="إنقاص أسبوع">-7 أيام</button>
-              <button onclick="adjustDays(7)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-emerald-500/20 text-emerald-400 border border-slate-700 text-xs font-mono font-bold" title="زيادة أسبوع">+7 أيام</button>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <span class="text-xs font-bold text-slate-300 whitespace-nowrap">أو حدد إجمالي الأيام:</span>
-              <input type="number" id="cd-custom-days-input" min="0" max="3650"
-                class="w-20 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-center text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500" />
-              <button onclick="saveCustomDays()"
-                class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm transition-all whitespace-nowrap">
-                حفظ
-              </button>
-            </div>
-          </div>
+          <div id="view-features-summary" class="flex items-center gap-2 flex-wrap text-[11px] font-bold"></div>
         </div>
 
         <!-- Row 2b: Shifts Configuration (فترات العمل والورديات) -->
@@ -745,26 +665,6 @@
           </div>
         </div>
 
-        <!-- Row 2c: Super Admin Feature Controls (العمل من المنزل + مؤشر الالتزام) -->
-        <div class="p-4 rounded-2xl bg-slate-800/40 border border-slate-700/60 space-y-2.5">
-          <h5 class="text-xs font-black text-white flex items-center gap-1.5">
-            <i data-lucide="sliders" class="w-4 h-4 text-emerald-400"></i>
-            <span>التحكم في مميزات المنشأة (تفعيل / إيقاف)</span>
-          </h5>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button id="cd-feature-wfh-btn" type="button" onclick="toggleCompanyFeature(currentDetailsCompanyId, 'allow_wfh')"
-              class="px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all">
-              <span>🏠 صفحة العمل من المنزل</span>
-              <span id="cd-feature-wfh-state"></span>
-            </button>
-            <button id="cd-feature-leaderboard-btn" type="button" onclick="toggleCompanyFeature(currentDetailsCompanyId, 'allow_leaderboard')"
-              class="px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all">
-              <span>🏆 مؤشر تقييم الالتزام</span>
-              <span id="cd-feature-leaderboard-state"></span>
-            </button>
-          </div>
-        </div>
-
         <!-- Row 3: Employees Roster in this Company -->
         <div class="space-y-2">
           <div class="flex items-center justify-between">
@@ -775,7 +675,7 @@
             <span id="cd-emp-count" class="text-[11px] font-bold text-slate-400 font-mono">0 موظف</span>
           </div>
 
-          <div class="rounded-2xl border border-slate-800 overflow-hidden bg-slate-950/60 max-h-48 overflow-y-auto custom-scrollbar">
+          <div class="rounded-2xl border border-slate-800 overflow-hidden bg-slate-950/60 max-h-56 overflow-y-auto custom-scrollbar">
             <table class="w-full text-right text-xs">
               <thead class="bg-slate-800/70 text-slate-400 font-bold sticky top-0">
                 <tr>
@@ -795,42 +695,9 @@
 
       </div>
 
-      <!-- Modal Footer (All company edit & action controls inside Details Modal) -->
-      <div class="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2 flex-wrap">
-          <!-- Step-by-step Undo (per company) -->
-          <button id="cd-action-undo-btn" type="button" onclick="triggerCompanyUndoFromDetails()"
-            class="px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border">
-          </button>
-
-          <!-- Suspend / Activate -->
-          <button id="cd-action-suspend-btn" onclick="triggerCompanySuspendFromDetails()"
-            class="px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border">
-          </button>
-
-          <!-- Change Password -->
-          <button onclick="triggerCompanyChangePasswordFromDetails()"
-            class="px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center gap-1.5 transition-all">
-            <i data-lucide="key" class="w-3.5 h-3.5"></i>
-            <span>تغيير كلمة السر</span>
-          </button>
-
-          <!-- Edit Company -->
-          <button onclick="triggerCompanyEditFromDetails()"
-            class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition-all">
-            <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
-            <span>تعديل البيانات</span>
-          </button>
-
-          <!-- Company deletion requires re-authentication. -->
-          <button onclick="triggerCompanyDeleteFromDetails()"
-            class="px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 text-xs font-bold flex items-center gap-1.5 transition-all">
-            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-            <span>حذف المنشأة نهائياً</span>
-          </button>
-        </div>
-
-        <button onclick="closeCompanyDetailsModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white text-xs font-bold">
+      <!-- Modal Footer (Read-only Close) -->
+      <div class="pt-3 border-t border-slate-800 flex items-center justify-end">
+        <button onclick="closeCompanyDetailsModal()" class="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-bold cursor-pointer">
           إغلاق النافذة
         </button>
       </div>
@@ -883,13 +750,13 @@
   <!-- 4. EDIT COMPANY MODAL -->
   <!-- ============================================================ -->
   <div id="edit-company-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-    <div class="bg-slate-900 rounded-3xl max-w-xl w-full p-6 border border-slate-800 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto custom-scrollbar">
+    <div class="bg-slate-900 rounded-3xl max-w-2xl w-full p-5 sm:p-6 border border-slate-800 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto custom-scrollbar">
       <div class="flex items-center justify-between pb-3 border-b border-slate-800">
         <h4 class="font-black text-sm text-white flex items-center gap-2">
           <i data-lucide="edit-3" class="w-4 h-4 text-emerald-400"></i>
           <span>تعديل وإدارة المنشأة بالكامل</span>
         </h4>
-        <button onclick="closeEditModal()" class="p-1 text-slate-400 hover:text-white rounded-lg">
+        <button onclick="closeEditModal()" class="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
@@ -926,21 +793,21 @@
         <div>
           <div class="flex items-center justify-between mb-1">
             <label class="block text-xs font-bold text-slate-300">تعيين كلمة مرور جديدة للمدير</label>
-            <button type="button" onclick="generateRandomPassword('edit-password')" class="text-[10px] text-amber-400 hover:text-amber-300 font-bold flex items-center gap-1">
+            <button type="button" onclick="generateRandomPassword('edit-password')" class="text-[10px] text-amber-400 hover:text-amber-300 font-bold flex items-center gap-1 cursor-pointer">
               <i data-lucide="key" class="w-3 h-3"></i> توليد كلمة سر
             </button>
           </div>
           <div class="relative">
             <input type="text" id="edit-password" placeholder="اتركها فارغة لعدم التغيير" dir="ltr"
               class="w-full px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-white font-mono text-left focus:outline-none focus:ring-1 focus:ring-emerald-500 placeholder:text-slate-500" />
-            <button type="button" onclick="copyPasswordInput('edit-password')" class="absolute left-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white" title="نسخ كلمة السر">
+            <button type="button" onclick="copyPasswordInput('edit-password')" class="absolute left-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white cursor-pointer" title="نسخ كلمة السر">
               <i data-lucide="copy" class="w-3.5 h-3.5"></i>
             </button>
           </div>
           <p class="text-[10px] text-slate-400 mt-1">اترك هذا الحقل فارغاً إذا كنت لا ترغب في تغيير كلمة المرور.</p>
         </div>
 
-        <div class="flex justify-end gap-2 pt-2">
+        <div class="flex justify-end gap-2 pt-1">
           <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-500/20 flex items-center gap-1.5 cursor-pointer">
             <i data-lucide="save" class="w-3.5 h-3.5"></i>
             <span>حفظ تعديلات البيانات</span>
@@ -948,11 +815,100 @@
         </div>
       </form>
 
+      <!-- Subscription Package & Days Control inside Edit Modal -->
+      <div class="p-4 rounded-2xl bg-gradient-to-br from-slate-800/80 to-slate-900 border border-emerald-500/30 shadow-lg space-y-3.5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-700/60">
+          <div>
+            <h5 class="text-xs sm:text-sm font-black text-white flex items-center gap-2">
+              <i data-lucide="gem" class="w-4 h-4 text-emerald-400"></i>
+              <span>إدارة الباقة والاشتراك والأيام</span>
+            </h5>
+            <p class="text-[10px] text-slate-400">تجديد الباقة تراكمياً أو تعديل عدد الأيام المتبقية</p>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <span id="edit-plan-badge" class="px-3 py-1 rounded-full text-xs font-bold font-mono"></span>
+            <div class="text-right">
+              <span class="text-[10px] text-slate-400 block">المتبقي:</span>
+              <span id="edit-days-remaining" class="text-sm font-black font-mono"></span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold text-slate-300 mb-2">
+            تفعيل وتجديد الباقات (يتم تمديد الأيام فوراً وبشكل تراكمي):
+          </label>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            <button type="button" onclick="extendSubscription(30, 'monthly')"
+              class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 hover:border-emerald-500/50 transition-all text-center group cursor-pointer">
+              <span class="block text-[11px] font-black text-emerald-400 group-hover:scale-105 transition-transform">+ شهر (30 يوم)</span>
+              <span class="text-[11px] font-bold text-emerald-300 block mt-0.5">75 ج.م</span>
+              <span class="text-[9px] text-slate-400 font-mono block">باقة شهرية</span>
+            </button>
+
+            <button type="button" onclick="extendSubscription(90, 'quarterly')"
+              class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 hover:border-emerald-500/50 transition-all text-center group cursor-pointer">
+              <span class="block text-[11px] font-black text-amber-400 group-hover:scale-105 transition-transform">+ 3 شهور (90 يوم)</span>
+              <span class="text-[11px] font-bold text-amber-300 block mt-0.5">180 ج.م</span>
+              <span class="text-[9px] text-slate-400 font-mono block">ربع سنوي</span>
+            </button>
+
+            <button type="button" onclick="extendSubscription(180, 'semi_annual')"
+              class="p-2.5 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-white border border-purple-500/30 hover:border-purple-500 transition-all text-center group relative overflow-hidden cursor-pointer">
+              <span class="block text-[11px] font-black text-purple-300 group-hover:scale-105 transition-transform">+ 6 شهور (180 يوم)</span>
+              <div class="flex items-center justify-center gap-1 mt-0.5">
+                <span class="text-[11px] font-black text-purple-200">300 ج.م</span>
+                <span class="text-[9px] text-slate-400 line-through">400</span>
+              </div>
+              <span class="text-[9px] text-slate-400 font-mono block">خصم 25%</span>
+            </button>
+
+            <button type="button" onclick="extendSubscription(365, 'annual')"
+              class="p-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-white border-2 border-emerald-500/50 hover:border-emerald-400 transition-all text-center group relative overflow-hidden shadow-sm shadow-emerald-500/20 cursor-pointer">
+              <span class="block text-[11px] font-black text-emerald-300 group-hover:scale-105 transition-transform">+ سنة (365 يوم) ⭐</span>
+              <div class="flex items-center justify-center gap-1 mt-0.5">
+                <span class="text-[11px] font-black text-emerald-200">600 ج.م</span>
+                <span class="text-[9px] text-slate-400 line-through">800</span>
+              </div>
+              <span class="text-[9px] text-emerald-400/80 font-mono block">أعلى توفير ⭐</span>
+            </button>
+
+            <button type="button" onclick="extendSubscription(0, 'lifetime')"
+              class="p-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-white border-2 border-amber-500/50 hover:border-amber-400 transition-all text-center group relative overflow-hidden shadow-sm shadow-amber-500/20 col-span-2 sm:col-span-1 cursor-pointer">
+              <span class="block text-[11px] font-black text-amber-300 group-hover:scale-105 transition-transform">باقة مفتوحة ⭐</span>
+              <span class="text-[11px] font-black text-amber-200 block mt-0.5">مدى الحياة</span>
+              <span class="text-[9px] text-amber-400/80 font-mono block">اشتراك دائم</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="pt-2.5 border-t border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[11px] font-bold text-slate-300 ml-1">تعديل سريع:</span>
+            <button type="button" onclick="adjustDays(-1)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400 border border-slate-700 text-[11px] font-mono font-bold cursor-pointer">-1 يوم</button>
+            <button type="button" onclick="adjustDays(1)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-emerald-500/20 text-emerald-400 border border-slate-700 text-[11px] font-mono font-bold cursor-pointer">+1 يوم</button>
+            <button type="button" onclick="adjustDays(-7)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400 border border-slate-700 text-[11px] font-mono font-bold cursor-pointer">-7 أيام</button>
+            <button type="button" onclick="adjustDays(7)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-emerald-500/20 text-emerald-400 border border-slate-700 text-[11px] font-mono font-bold cursor-pointer">+7 أيام</button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] font-bold text-slate-300 whitespace-nowrap">إجمالي الأيام:</span>
+            <input type="number" id="edit-custom-days-input" min="0" max="3650"
+              class="w-20 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-center text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500" />
+            <button type="button" onclick="saveCustomDays()"
+              class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm transition-all whitespace-nowrap cursor-pointer">
+              حفظ
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- Feature Controls inside Edit Modal -->
       <div class="p-3.5 rounded-2xl bg-slate-800/50 border border-slate-700/70 space-y-2.5">
         <h5 class="text-xs font-black text-white flex items-center gap-1.5">
           <i data-lucide="sliders" class="w-4 h-4 text-emerald-400"></i>
-          <span>التحكم في مميزات المنشأة</span>
+          <span>التحكم في مميزات المنشأة (تفعيل / إيقاف)</span>
         </h5>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button id="edit-feature-wfh-btn" type="button" onclick="toggleCompanyFeatureFromEdit('allow_wfh')"
@@ -1707,6 +1663,7 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       document.getElementById('edit-password').value = '';
 
       updateEditModalControlsUI(c);
+      updateCompanyDetailsModalSubscriptionUI(c);
       document.getElementById('edit-company-modal').classList.remove('hidden');
       if (window.lucide) lucide.createIcons();
     }
@@ -1793,6 +1750,7 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
 
     function closeEditModal() {
       document.getElementById('edit-company-modal').classList.add('hidden');
+      currentEditCompanyId = null;
     }
 
     async function submitEditCompany(e) {
@@ -1845,8 +1803,8 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
           c.allow_leaderboard = !!res.allow_leaderboard;
           showToast(res.message || 'تم تحديث صلاحيات الميزة بنجاح', 'success');
           renderCompaniesTable(allCompanies);
-          if (currentDetailsCompanyId === companyId) {
-            updateCompanyDetailsFeaturesUI(c);
+          if (currentEditCompanyId === companyId) {
+            updateEditModalControlsUI(c);
           }
         } else {
           showToast(res.error || 'فشل في تحديث الصلاحية', 'danger');
@@ -1854,48 +1812,6 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       } catch (err) {
         showToast('حدث خطأ في الاتصال بالسيرفر', 'danger');
       }
-    }
-
-    function updateCompanyDetailsFeaturesUI(c) {
-      const wfhBtn = document.getElementById('cd-feature-wfh-btn');
-      const wfhState = document.getElementById('cd-feature-wfh-state');
-      const lbBtn = document.getElementById('cd-feature-leaderboard-btn');
-      const lbState = document.getElementById('cd-feature-leaderboard-state');
-      if (wfhBtn && wfhState) {
-        const on = !!c.allow_wfh;
-        wfhBtn.className = `px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${on ? 'bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 border-purple-500/40' : 'bg-slate-900/70 hover:bg-slate-800 text-slate-400 border-slate-700'}`;
-        wfhState.textContent = on ? 'مفعل ✅' : 'مقفول 🔒';
-      }
-      if (lbBtn && lbState) {
-        const on = !!c.allow_leaderboard;
-        lbBtn.className = `px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${on ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/40' : 'bg-slate-900/70 hover:bg-slate-800 text-slate-400 border-slate-700'}`;
-        lbState.textContent = on ? 'مفعل ✅' : 'مقفول 🔒';
-      }
-    }
-
-    function updateCompanyDetailsUndoUI(c) {
-      const btn = document.getElementById('cd-action-undo-btn');
-      if (!btn || !c) return;
-      const count = c.undo_count || 0;
-      if (count > 0) {
-        btn.disabled = false;
-        btn.className = 'px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer';
-        btn.title = c.latest_undo && c.latest_undo.summary ? `استعادة الحالة قبل: ${c.latest_undo.summary}` : 'استعادة آخر تعديل أو حذف';
-        btn.innerHTML = `<i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> <span>تراجع (${count})</span>`;
-      } else {
-        btn.disabled = true;
-        btn.className = 'px-3.5 py-2 rounded-xl bg-slate-800/70 text-slate-500 border border-slate-700/60 text-xs font-bold flex items-center gap-1.5 transition-all cursor-not-allowed opacity-60';
-        btn.title = 'لا توجد خطوات سابقة للاستعادة (مقفول)';
-        btn.innerHTML = `<i data-lucide="lock" class="w-3.5 h-3.5"></i> <span>تراجع (مقفول)</span>`;
-      }
-      if (window.lucide) lucide.createIcons();
-    }
-
-    async function triggerCompanyUndoFromDetails() {
-      if (!currentDetailsCompanyId) return;
-      const c = allCompanies.find(x => x.id === currentDetailsCompanyId);
-      if (!c) return;
-      await undoCompanyStep(c.id, c.company_name || c.full_name || '');
     }
 
     async function undoCompanyStep(companyId, companyName) {
@@ -1918,14 +1834,22 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
         if (res.success) {
           showToast(res.message || 'تمت الاستعادة بنجاح', 'success');
           await loadAllData();
-          if (currentDetailsCompanyId === companyId) {
-            await openCompanyDetailsModal(companyId);
+          if (currentEditCompanyId === companyId) {
+            const refreshed = allCompanies.find(x => x.id === companyId);
+            if (refreshed) {
+              updateEditModalControlsUI(refreshed);
+              updateCompanyDetailsModalSubscriptionUI(refreshed);
+            }
           }
         } else {
           showToast(res.error || 'لا توجد خطوات سابقة للاستعادة', 'warning');
           await loadAllData();
-          if (currentDetailsCompanyId === companyId) {
-            await openCompanyDetailsModal(companyId);
+          if (currentEditCompanyId === companyId) {
+            const refreshed = allCompanies.find(x => x.id === companyId);
+            if (refreshed) {
+              updateEditModalControlsUI(refreshed);
+              updateCompanyDetailsModalSubscriptionUI(refreshed);
+            }
           }
         }
       } catch (err) {
@@ -2104,20 +2028,25 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
         }
       }
 
-      // Subscription badge & days
-      updateCompanyDetailsModalSubscriptionUI(c);
-      updateCompanyDetailsFeaturesUI(c);
-      updateCompanyDetailsUndoUI(c);
-
-      // Suspend button in modal
-      const suspBtn = document.getElementById('cd-action-suspend-btn');
-      if (c.is_active) {
-        suspBtn.className = 'px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/25 text-xs font-bold flex items-center gap-1.5 transition-all';
-        suspBtn.innerHTML = '<i data-lucide="lock" class="w-3.5 h-3.5"></i> <span>تجميد الحساب</span>';
-      } else {
-        suspBtn.className = 'px-3.5 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/25 text-xs font-bold flex items-center gap-1.5 transition-all';
-        suspBtn.innerHTML = '<i data-lucide="unlock" class="w-3.5 h-3.5"></i> <span>تفعيل الحساب</span>';
+      // Registration date & Read-only Feature summary
+      const regDateEl = document.getElementById('view-reg-date');
+      if (regDateEl) {
+        regDateEl.textContent = c.created_at ? c.created_at.split('T')[0].split(' ')[0] : '-';
       }
+      const featuresSummaryEl = document.getElementById('view-features-summary');
+      if (featuresSummaryEl) {
+        featuresSummaryEl.innerHTML = `
+          <span class="px-2.5 py-1 rounded-lg border ${c.allow_wfh ? 'bg-purple-500/15 text-purple-300 border-purple-500/30' : 'bg-slate-900/60 text-slate-400 border-slate-700'}">
+            🏠 العمل من المنزل: ${c.allow_wfh ? 'مفعل' : 'مقفول'}
+          </span>
+          <span class="px-2.5 py-1 rounded-lg border ${c.allow_leaderboard ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-900/60 text-slate-400 border-slate-700'}">
+            🏆 مؤشر الالتزام: ${c.allow_leaderboard ? 'مفعل' : 'مقفول'}
+          </span>
+        `;
+      }
+
+      // Subscription badge & days (Read-only in View modal)
+      updateCompanyDetailsModalSubscriptionUI(c);
 
       // Reset & load employees
       const tbody = document.getElementById('cd-employees-tbody');
@@ -2154,10 +2083,6 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
     }
 
     function updateCompanyDetailsModalSubscriptionUI(c) {
-      const planBadge = document.getElementById('cd-plan-badge');
-      const daysRemainingEl = document.getElementById('cd-days-remaining');
-      const customDaysInput = document.getElementById('cd-custom-days-input');
-
       const isLifetime = c.subscription_plan === 'lifetime' || c.subscription_plan === 'open' || c.trial_days_remaining >= 90000;
 
       const planLabels = {
@@ -2172,24 +2097,31 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
         custom: 'باقة مخصصة'
       };
 
-      if (isLifetime) {
-        planBadge.textContent = 'باقة مفتوحة (مدى الحياة) ⭐';
-        planBadge.className = 'px-3 py-1 rounded-full text-xs font-bold font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm shadow-amber-500/10';
-        daysRemainingEl.innerHTML = '<span class="text-amber-300">اشتراك دائم (مفتوح)</span>';
-        daysRemainingEl.className = 'text-base font-black font-mono text-amber-300';
-      } else {
-        planBadge.textContent = planLabels[c.subscription_plan] || c.subscription_plan;
-        planBadge.className = `px-3 py-1 rounded-full text-xs font-bold font-mono ${c.is_trial_expired ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'}`;
-
-        if (c.is_trial_expired) {
-          daysRemainingEl.textContent = 'منتهي (0 يوم)';
-          daysRemainingEl.className = 'text-base font-black font-mono text-rose-400';
+      const applyBadge = (planBadge, daysRemainingEl) => {
+        if (!planBadge || !daysRemainingEl) return;
+        if (isLifetime) {
+          planBadge.textContent = 'باقة مفتوحة (مدى الحياة) ⭐';
+          planBadge.className = 'px-3 py-1 rounded-full text-xs font-bold font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm shadow-amber-500/10';
+          daysRemainingEl.innerHTML = '<span class="text-amber-300">اشتراك دائم (مفتوح)</span>';
+          daysRemainingEl.className = 'text-sm font-black font-mono text-amber-300';
         } else {
-          daysRemainingEl.textContent = `${c.trial_days_remaining} يوم`;
-          daysRemainingEl.className = 'text-base font-black font-mono text-emerald-400';
-        }
-      }
+          planBadge.textContent = planLabels[c.subscription_plan] || c.subscription_plan;
+          planBadge.className = `px-3 py-1 rounded-full text-xs font-bold font-mono ${c.is_trial_expired ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'}`;
 
+          if (c.is_trial_expired) {
+            daysRemainingEl.textContent = 'منتهي (0 يوم)';
+            daysRemainingEl.className = 'text-sm font-black font-mono text-rose-400';
+          } else {
+            daysRemainingEl.textContent = `${c.trial_days_remaining} يوم`;
+            daysRemainingEl.className = 'text-sm font-black font-mono text-emerald-400';
+          }
+        }
+      };
+
+      applyBadge(document.getElementById('view-plan-badge'), document.getElementById('view-days-remaining'));
+      applyBadge(document.getElementById('edit-plan-badge'), document.getElementById('edit-days-remaining'));
+
+      const customDaysInput = document.getElementById('edit-custom-days-input');
       if (customDaysInput) {
         if (isLifetime) {
           customDaysInput.value = '';
@@ -2209,18 +2141,18 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
     }
 
     async function extendSubscription(days, plan) {
-      if (!currentDetailsCompanyId) return;
+      const targetId = currentEditCompanyId || currentDetailsCompanyId;
+      if (!targetId) return;
 
       try {
-        const res = await apiRequest(`/api/super-admin/companies/${currentDetailsCompanyId}/subscription/extend`, {
+        const res = await apiRequest(`/api/super-admin/companies/${targetId}/subscription/extend`, {
           method: 'POST',
           body: JSON.stringify({ days, plan })
         });
 
         if (res.success) {
           showToast(res.message, 'success');
-          // Update in-memory company
-          const c = allCompanies.find(x => x.id === currentDetailsCompanyId);
+          const c = allCompanies.find(x => x.id === targetId);
           if (c) {
             c.trial_days_remaining = res.days_remaining;
             c.subscription_plan = res.plan;
@@ -2237,15 +2169,16 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
     }
 
     async function adjustDays(delta) {
-      if (!currentDetailsCompanyId) return;
-      const c = allCompanies.find(x => x.id === currentDetailsCompanyId);
+      const targetId = currentEditCompanyId || currentDetailsCompanyId;
+      if (!targetId) return;
+      const c = allCompanies.find(x => x.id === targetId);
       if (!c) return;
 
       const currentDays = c.trial_days_remaining || 0;
       const newDays = Math.max(0, currentDays + delta);
 
       try {
-        const res = await apiRequest(`/api/super-admin/companies/${currentDetailsCompanyId}/subscription/set-days`, {
+        const res = await apiRequest(`/api/super-admin/companies/${targetId}/subscription/set-days`, {
           method: 'PUT',
           body: JSON.stringify({ days: newDays })
         });
@@ -2265,8 +2198,9 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
     }
 
     async function saveCustomDays() {
-      if (!currentDetailsCompanyId) return;
-      const customInput = document.getElementById('cd-custom-days-input');
+      const targetId = currentEditCompanyId || currentDetailsCompanyId;
+      if (!targetId) return;
+      const customInput = document.getElementById('edit-custom-days-input');
       const days = parseInt(customInput.value, 10);
 
       if (isNaN(days) || days < 0) {
@@ -2275,14 +2209,14 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       }
 
       try {
-        const res = await apiRequest(`/api/super-admin/companies/${currentDetailsCompanyId}/subscription/set-days`, {
+        const res = await apiRequest(`/api/super-admin/companies/${targetId}/subscription/set-days`, {
           method: 'PUT',
           body: JSON.stringify({ days })
         });
 
         if (res.success) {
           showToast(res.message, 'success');
-          const c = allCompanies.find(x => x.id === currentDetailsCompanyId);
+          const c = allCompanies.find(x => x.id === targetId);
           if (c) {
             c.trial_days_remaining = res.days_remaining;
             c.is_trial_expired = res.days_remaining <= 0;
@@ -2295,36 +2229,6 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       } catch (err) {
         showToast('حدث خطأ في الاتصال', 'danger');
       }
-    }
-
-    function triggerCompanySuspendFromDetails() {
-      if (!currentDetailsCompanyId) return;
-      const c = allCompanies.find(x => x.id === currentDetailsCompanyId);
-      if (!c) return;
-      toggleCompanyStatus(c.id, c.is_active ? 0 : 1, c.company_name).then(() => {
-        closeCompanyDetailsModal();
-      });
-    }
-
-    function triggerCompanyEditFromDetails() {
-      if (!currentDetailsCompanyId) return;
-      const id = currentDetailsCompanyId;
-      closeCompanyDetailsModal();
-      openEditModal(id);
-    }
-
-    function triggerCompanyDeleteFromDetails() {
-      if (!currentDetailsCompanyId) return;
-      const c = allCompanies.find(x => x.id === currentDetailsCompanyId);
-      if (!c) return;
-      closeCompanyDetailsModal();
-      openDeleteModal(c.id, c.company_name, c.employee_count);
-    }
-
-    function triggerCompanyChangePasswordFromDetails() {
-      if (!currentDetailsCompanyId) return;
-      const id = currentDetailsCompanyId;
-      openChangePasswordModal(id);
     }
 
     // ============================================================

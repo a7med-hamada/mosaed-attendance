@@ -89,10 +89,26 @@ function resolveManagerId(identifier, { allowNullFallback = false } = {}) {
   }
 
   // Try matching by exact email
-  const byEmail = db.prepare('SELECT id, role, manager_id, parent_manager_id FROM users WHERE LOWER(email) = LOWER(?)').get(str);
+  const byEmail = db.prepare('SELECT id, role, manager_id, parent_manager_id FROM users WHERE email IS NOT NULL AND LOWER(email) = LOWER(?)').get(str);
   if (byEmail) {
     if (byEmail.role === 'manager') return byEmail.parent_manager_id || byEmail.id;
     return byEmail.manager_id || 1;
+  }
+
+  // Try matching by phone
+  const { getPhoneVariants } = require('./security-config');
+  const phoneVars = getPhoneVariants(str);
+  if (phoneVars.size > 0) {
+    const phoneRows = db.prepare("SELECT id, role, manager_id, parent_manager_id, phone FROM users WHERE phone IS NOT NULL AND TRIM(phone) != ''").all();
+    for (const r of phoneRows) {
+      const rVars = getPhoneVariants(r.phone);
+      for (const v of phoneVars) {
+        if (rVars.has(v)) {
+          if (r.role === 'manager') return r.parent_manager_id || r.id;
+          return r.manager_id || 1;
+        }
+      }
+    }
   }
 
   // Try matching by workplace company name

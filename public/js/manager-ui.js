@@ -984,9 +984,9 @@ const ManagerUI = {
 
               <!-- Contacts: Email & Phone -->
               <div class="grid grid-cols-1 gap-1 pt-1 border-t border-slate-200/50 dark:border-slate-700/50 text-[11px]">
-                <div class="flex items-center gap-1.5 text-slate-500 truncate" title="${e.email}">
+                <div class="flex items-center gap-1.5 text-slate-500 truncate" title="${e.email || 'غير مسجل'}">
                   <i data-lucide="mail" class="w-3.5 h-3.5 text-slate-400 flex-shrink-0"></i>
-                  <span class="font-mono truncate select-all">${e.email}</span>
+                  <span class="font-mono truncate select-all">${e.email || '—'}</span>
                 </div>
                 <div class="flex items-center gap-1.5 text-slate-500 font-mono">
                   <i data-lucide="phone" class="w-3.5 h-3.5 text-slate-400 flex-shrink-0"></i>
@@ -7007,13 +7007,13 @@ const ManagerUI = {
               <!-- Email -->
               <div>
                 <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  البريد الإلكتروني الرسمي *
+                  البريد الإلكتروني الرسمي <span class="text-slate-400 font-normal">(اختياري)</span>
                 </label>
                 <div class="relative">
                   <span class="absolute inset-y-0 right-0 flex items-center pr-3.5 pointer-events-none text-slate-400">
                     <i data-lucide="mail" class="w-4 h-4"></i>
                   </span>
-                  <input type="email" id="mgr-edit-email" required value="${user.email || 'admin@workforce.local'}"
+                  <input type="email" id="mgr-edit-email" value="${user.email || ''}" placeholder="manager@company.com"
                     class="w-full pr-10 pl-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all font-mono" />
                 </div>
               </div>
@@ -7129,8 +7129,8 @@ const ManagerUI = {
     const pass = document.getElementById('mgr-edit-pass').value;
     const confirmPass = document.getElementById('mgr-edit-confirmpass').value;
 
-    if (!fullName || !email) {
-      showToast('الاسم الكامل والبريد الإلكتروني حقول إلزامية', 'warning');
+    if (!fullName) {
+      showToast('الاسم الكامل حقل إلزامي', 'warning');
       return;
     }
 

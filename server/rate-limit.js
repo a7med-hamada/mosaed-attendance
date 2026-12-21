@@ -19,8 +19,15 @@ function createRateLimiter({ windowMs, max, message }) {
 
     entry.count++;
     if (entry.count > max) {
-      res.setHeader('Retry-After', Math.max(1, Math.ceil((entry.resetAt - now) / 1000)));
-      return res.status(429).json({ success: false, error: message });
+      const waitSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      const mins = Math.ceil(waitSec / 60);
+      res.setHeader('Retry-After', waitSec);
+      return res.status(429).json({
+        success: false,
+        locked: true,
+        retry_after_seconds: waitSec,
+        error: `${message} (يرجى الانتظار ${mins <= 1 ? `${waitSec} ثانية` : `${mins} دقيقة`})`
+      });
     }
 
     next();

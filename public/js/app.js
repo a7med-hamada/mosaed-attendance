@@ -118,6 +118,57 @@ const App = {
     }
   },
 
+  loginLockoutTimer: null,
+
+  clearLoginLockoutBanner() {
+    if (this.loginLockoutTimer) {
+      clearInterval(this.loginLockoutTimer);
+      this.loginLockoutTimer = null;
+    }
+    const alertBox = document.getElementById('login-lockout-alert');
+    if (alertBox) {
+      alertBox.classList.add('hidden');
+      alertBox.innerHTML = '';
+    }
+  },
+
+  showLoginLockoutCountdown(message, retrySeconds) {
+    this.clearLoginLockoutBanner();
+    const alertBox = document.getElementById('login-lockout-alert');
+    const submitBtn = document.getElementById('login-submit-btn');
+    if (!alertBox) return;
+
+    let remaining = Math.max(1, parseInt(retrySeconds || 0, 10));
+    const renderMsg = () => {
+      const m = Math.floor(remaining / 60);
+      const s = remaining % 60;
+      const timerStr = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      alertBox.classList.remove('hidden');
+      alertBox.innerHTML = `
+        <i data-lucide="shield-alert" class="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-500"></i>
+        <div class="flex-1">
+          <div>${message}</div>
+          <div class="mt-1 font-mono text-[11px] text-rose-600 dark:text-rose-200">الوقت المتبقي للمحاولة مجدداً: <span dir="ltr">${timerStr}</span></div>
+        </div>
+      `;
+      if (window.lucide) lucide.createIcons();
+    };
+
+    renderMsg();
+    if (submitBtn) submitBtn.disabled = true;
+
+    this.loginLockoutTimer = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        this.clearLoginLockoutBanner();
+        if (submitBtn) submitBtn.disabled = false;
+        showToast('يمكنك الآن المحاولة لتسجيل الدخول مرة أخرى', 'info');
+      } else {
+        renderMsg();
+      }
+    }, 1000);
+  },
+
   async handleLogin(e) {
     e.preventDefault();
     const idInput = document.getElementById('login-identifier');
@@ -132,6 +183,8 @@ const App = {
       return;
     }
 
+    this.clearLoginLockoutBanner();
+    let keepButtonDisabled = false;
     submitBtn.disabled = true;
     submitBtn.innerHTML = `<div class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> ${t('logging_in')}`;
 
@@ -150,9 +203,17 @@ const App = {
       showToast(`مرحباً بك ${res.user.full_name}`, 'success');
       this.showAppView();
     } catch (err) {
-      showToast(err.message, 'danger');
+      if (err && (err.locked || err.status === 429) && err.retryAfterSeconds > 0) {
+        keepButtonDisabled = true;
+        this.showLoginLockoutCountdown(err.message, err.retryAfterSeconds);
+        showToast(err.message, 'warning', 6000);
+      } else {
+        showToast(err.message, 'danger');
+      }
     } finally {
-      submitBtn.disabled = false;
+      if (!keepButtonDisabled) {
+        submitBtn.disabled = false;
+      }
       submitBtn.innerHTML = `<span>${t('login_button')}</span> <i data-lucide="arrow-left" class="w-4 h-4"></i>`;
       if (window.lucide) lucide.createIcons();
     }
@@ -184,14 +245,24 @@ const App = {
     e.preventDefault();
     const name = document.getElementById('reg-mgr-name').value.trim();
     const company = document.getElementById('reg-mgr-company').value.trim();
-    const email = document.getElementById('reg-mgr-email').value.trim();
-    const phone = (document.getElementById('reg-mgr-phone')?.value || '').trim();
+    const email = (document.getElementById('reg-mgr-email')?.value || '').trim();
+    const rawPhone = (document.getElementById('reg-mgr-phone')?.value || '').trim();
+    const phone = rawPhone.replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const phoneDigits = phone.replace(/\D/g, '');
     const pass = document.getElementById('reg-mgr-pass').value;
     const confirmPass = document.getElementById('reg-mgr-confirm-pass').value;
     const submitBtn = document.getElementById('reg-mgr-btn');
 
-    if (!name || !email || !pass) {
-      showToast('يرجى ملء جميع الحقول الإلزامية', 'warning');
+    if (!company || !name || !phone || !pass) {
+      showToast('يرجى إدخال اسم الشركة واسم المدير ورقم الهاتف وكلمة المرور', 'warning');
+      return;
+    }
+    if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+      showToast('يرجى إدخال رقم هاتف صحيح (من 8 إلى 15 رقماً)', 'warning');
+      return;
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      showToast('صيغة البريد الإلكتروني غير صحيحة', 'warning');
       return;
     }
     if (pass !== confirmPass) {

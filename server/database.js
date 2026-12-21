@@ -79,7 +79,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_code TEXT UNIQUE NOT NULL,
     full_name TEXT NOT NULL,
-    email TEXT UNIQUE NOT NULL,
+    email TEXT UNIQUE,
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'employee', -- 'manager' or 'employee'
     department_id INTEGER,
@@ -548,6 +548,86 @@ try {
     db.exec(`ALTER TABLE users ADD COLUMN allow_leaderboard INTEGER DEFAULT 1;`);
     db.exec(`UPDATE users SET allow_leaderboard = 1 WHERE role = 'manager' AND allow_leaderboard IS NULL;`);
   }
+
+  // Allow optional email on users table (migrate legacy NOT NULL schema safely)
+  const userColsMeta = db.prepare('PRAGMA table_info(users)').all();
+  const emailColMeta = userColsMeta.find(c => c.name === 'email');
+  if (emailColMeta && emailColMeta.notnull === 1) {
+    const colNames = userColsMeta.map(c => c.name).join(', ');
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        CREATE TABLE users_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          employee_code TEXT UNIQUE NOT NULL,
+          full_name TEXT NOT NULL,
+          email TEXT UNIQUE,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'employee',
+          department_id INTEGER,
+          job_title TEXT,
+          phone TEXT,
+          hire_date TEXT,
+          base_salary REAL DEFAULT 5000,
+          schedule_id INTEGER,
+          is_active INTEGER DEFAULT 1,
+          profile_photo TEXT,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          manager_id INTEGER,
+          annual_leave_balance INTEGER DEFAULT 21,
+          subscription_plan TEXT DEFAULT 'trial',
+          trial_days INTEGER DEFAULT 14,
+          subscription_expires_at TEXT,
+          shift_id INTEGER DEFAULT NULL,
+          face_descriptor TEXT DEFAULT NULL,
+          face_photo TEXT DEFAULT NULL,
+          face_enrolled_at TEXT DEFAULT NULL,
+          parent_manager_id INTEGER DEFAULT NULL,
+          payout_method TEXT DEFAULT 'cash',
+          payout_account_number TEXT DEFAULT NULL,
+          payout_provider_name TEXT DEFAULT NULL,
+          payout_notes TEXT DEFAULT NULL,
+          last_login_ip TEXT DEFAULT NULL,
+          last_login_at TEXT DEFAULT NULL,
+          last_login_device TEXT DEFAULT NULL,
+          bound_device_id TEXT DEFAULT NULL,
+          bound_device_info TEXT DEFAULT NULL,
+          bound_device_at TEXT DEFAULT NULL,
+          allow_wfh INTEGER DEFAULT 1,
+          allow_leaderboard INTEGER DEFAULT 1,
+          FOREIGN KEY(department_id) REFERENCES departments(id) ON DELETE SET NULL,
+          FOREIGN KEY(schedule_id) REFERENCES schedules(id) ON DELETE SET NULL
+        );
+        INSERT INTO users_new (${colNames}) SELECT ${colNames} FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+        CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+        CREATE INDEX IF NOT EXISTS idx_users_manager ON users(manager_id);
+        CREATE INDEX IF NOT EXISTS idx_users_shift ON users(shift_id);
+        CREATE INDEX IF NOT EXISTS idx_users_parent_mgr ON users(parent_manager_id);
+      `);
+      db.exec('COMMIT;');
+      console.log('[Database] Migrated users.email to allow NULL (optional email).');
+    } catch (e) {
+      try { db.exec('ROLLBACK;'); } catch (_) {}
+      throw e;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  // Persistent failed-login lockout tracker
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS login_attempts (
+      attempt_key TEXT PRIMARY KEY,
+      failed_count INTEGER NOT NULL DEFAULT 0,
+      first_failed_at INTEGER NOT NULL DEFAULT 0,
+      locked_until INTEGER NOT NULL DEFAULT 0,
+      lock_level INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+  `);
 } catch (migErr) {
   console.error('Migration error:', migErr);
 }

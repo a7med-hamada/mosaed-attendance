@@ -12,21 +12,160 @@ const {
   validatePasswordStrength,
   setAuthCookie,
   clearAuthCookie,
-  extractToken
+  extractToken,
+  normalizeDigits,
+  getPhoneVariants,
+  isValidPhone,
+  normalizeEmail,
+  isValidEmailFormat
 } = require('./security-config');
 const { createRateLimiter } = require('./rate-limit');
 
 const router = express.Router();
-const loginRateLimiter = createRateLimiter({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
-  message: 'محاولات كثيرة. يرجى الانتظار قبل المحاولة مرة أخرى.'
-});
 const registrationRateLimiter = createRateLimiter({
   windowMs: 60 * 60 * 1000,
-  max: 5,
+  max: 10,
   message: 'تم تجاوز عدد محاولات إنشاء الحساب. يرجى المحاولة لاحقاً.'
 });
+
+const LOGIN_MAX_FAILED = 5;
+const LOGIN_IP_MAX_FAILED = 15;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOCK_DURATIONS_SEC = [120, 300, 900]; // 2m -> 5m -> 15m
+
+function formatArabicWaitTime(totalSeconds) {
+  const sec = Math.max(1, Math.ceil(totalSeconds));
+  const mins = Math.floor(sec / 60);
+  const remSec = sec % 60;
+  if (mins <= 0) return `${sec} ثانية`;
+  if (mins === 1 && remSec === 0) return 'دقيقة واحدة';
+  if (mins === 2 && remSec === 0) return 'دقيقتين';
+  const minText = mins === 1 ? 'دقيقة' : (mins === 2 ? 'دقيقتين' : `${mins} دقائق`);
+  return remSec > 0 ? `${minText} و ${remSec} ثانية` : minText;
+}
+
+function getActiveLoginLock(keys) {
+  const now = Date.now();
+  let maxLockedUntil = 0;
+  const selectStmt = db.prepare('SELECT locked_until FROM login_attempts WHERE attempt_key = ?');
+  for (const key of keys) {
+    if (!key) continue;
+    const row = selectStmt.get(key);
+    if (row && row.locked_until > now && row.locked_until > maxLockedUntil) {
+      maxLockedUntil = row.locked_until;
+    }
+  }
+  return maxLockedUntil > now ? Math.max(1, Math.ceil((maxLockedUntil - now) / 1000)) : 0;
+}
+
+function recordFailedLoginAttempt(keys, maxAttemptsByKey) {
+  const now = Date.now();
+  const selectStmt = db.prepare('SELECT * FROM login_attempts WHERE attempt_key = ?');
+  const upsertStmt = db.prepare(`
+    INSERT INTO login_attempts (attempt_key, failed_count, first_failed_at, locked_until, lock_level, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(attempt_key) DO UPDATE SET
+      failed_count = excluded.failed_count,
+      first_failed_at = excluded.first_failed_at,
+      locked_until = excluded.locked_until,
+      lock_level = excluded.lock_level,
+      updated_at = excluded.updated_at
+  `);
+
+  let lockedSeconds = 0;
+  let minRemainingAttempts = Infinity;
+
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (!key) continue;
+    const maxAttempts = maxAttemptsByKey[i] || LOGIN_MAX_FAILED;
+    const row = selectStmt.get(key);
+
+    let failedCount = 0;
+    let firstFailedAt = now;
+    let lockLevel = row ? (row.lock_level || 0) : 0;
+
+    if (row && row.locked_until > now) {
+      const rem = Math.max(1, Math.ceil((row.locked_until - now) / 1000));
+      if (rem > lockedSeconds) lockedSeconds = rem;
+      continue;
+    }
+
+    if (row && (now - (row.first_failed_at || 0)) <= LOGIN_WINDOW_MS && (!row.locked_until || row.locked_until <= row.first_failed_at)) {
+      failedCount = (row.failed_count || 0) + 1;
+      firstFailedAt = row.first_failed_at || now;
+    } else if (row && row.locked_until && row.locked_until <= now && (now - row.locked_until) <= LOGIN_WINDOW_MS) {
+      // Failed again after a previous cooldown within the window -> start next round keeping lockLevel
+      failedCount = (row.failed_count || 0) + 1;
+      if (failedCount > maxAttempts) failedCount = 1;
+      firstFailedAt = row.first_failed_at || now;
+    } else {
+      failedCount = 1;
+      firstFailedAt = now;
+      if (row && (now - (row.updated_at || 0)) > LOGIN_WINDOW_MS) {
+        lockLevel = 0;
+      }
+    }
+
+    let lockedUntil = 0;
+    if (failedCount >= maxAttempts) {
+      const idx = Math.min(lockLevel, LOCK_DURATIONS_SEC.length - 1);
+      const waitSec = LOCK_DURATIONS_SEC[idx];
+      lockedUntil = now + waitSec * 1000;
+      lockLevel = lockLevel + 1;
+      failedCount = 0;
+      if (waitSec > lockedSeconds) lockedSeconds = waitSec;
+    } else {
+      const remaining = maxAttempts - failedCount;
+      if (remaining < minRemainingAttempts && maxAttempts === LOGIN_MAX_FAILED) {
+        minRemainingAttempts = remaining;
+      }
+    }
+
+    upsertStmt.run(key, failedCount, firstFailedAt, lockedUntil, lockLevel, now);
+  }
+
+  return { lockedSeconds, remainingAttempts: minRemainingAttempts === Infinity ? null : minRemainingAttempts };
+}
+
+function clearLoginAttempts(keys) {
+  const delStmt = db.prepare('DELETE FROM login_attempts WHERE attempt_key = ?');
+  for (const key of keys) {
+    if (key) delStmt.run(key);
+  }
+}
+
+function findUserByPhone(rawPhone) {
+  const targetVariants = getPhoneVariants(rawPhone);
+  if (targetVariants.size === 0) return null;
+  const candidates = db.prepare(`
+    SELECT id, role, phone, is_active FROM users
+    WHERE phone IS NOT NULL AND TRIM(phone) != ''
+  `).all();
+  for (const cand of candidates) {
+    const candVariants = getPhoneVariants(cand.phone);
+    for (const v of targetVariants) {
+      if (candVariants.has(v)) return cand;
+    }
+  }
+  return null;
+}
+
+function isPhoneInBranchRequests(rawPhone) {
+  const targetVariants = getPhoneVariants(rawPhone);
+  if (targetVariants.size === 0) return false;
+  const reqs = db.prepare(`
+    SELECT id, branch_phone FROM branch_requests
+    WHERE status != 'rejected' AND branch_phone IS NOT NULL AND TRIM(branch_phone) != ''
+  `).all();
+  for (const r of reqs) {
+    const rVariants = getPhoneVariants(r.branch_phone);
+    for (const v of targetVariants) {
+      if (rVariants.has(v)) return true;
+    }
+  }
+  return false;
+}
 
 function getSubscriptionDetails(managerId) {
   const mgr = db.prepare('SELECT id, is_active, subscription_plan, subscription_expires_at, trial_days, created_at FROM users WHERE id = ?').get(managerId);
@@ -187,8 +326,19 @@ router.post('/register-manager', registrationRateLimiter, (req, res) => {
 
     const { company_name, full_name, email, password, confirm_password, phone } = req.body;
 
-    if (!full_name || !email || !password) {
-      return res.status(400).json({ success: false, error: 'اسم المدير، البريد الإلكتروني، وكلمة المرور حقول إلزامية' });
+    if (!full_name || !String(full_name).trim() || !phone || !String(phone).trim() || !password) {
+      return res.status(400).json({ success: false, error: 'اسم المدير، رقم الهاتف، وكلمة المرور حقول إلزامية' });
+    }
+
+    const phoneCheck = isValidPhone(phone);
+    if (!phoneCheck.valid) {
+      return res.status(400).json({ success: false, error: phoneCheck.error });
+    }
+    const cleanPhone = phoneCheck.canonical;
+
+    const cleanEmail = normalizeEmail(email);
+    if (cleanEmail && !isValidEmailFormat(cleanEmail)) {
+      return res.status(400).json({ success: false, error: 'صيغة البريد الإلكتروني غير صحيحة' });
     }
 
     if (confirm_password && password !== confirm_password) {
@@ -200,9 +350,18 @@ router.post('/register-manager', registrationRateLimiter, (req, res) => {
       return res.status(400).json({ success: false, error: passStrength.error });
     }
 
-    const existing = db.prepare(`SELECT id FROM users WHERE LOWER(email) = LOWER(?)`).get(email.trim());
-    if (existing) {
-      return res.status(400).json({ success: false, error: 'البريد الإلكتروني مسجل مسبقاً في النظام' });
+    // Enforce unique phone across all registered companies/accounts
+    if (findUserByPhone(cleanPhone) || isPhoneInBranchRequests(cleanPhone)) {
+      return res.status(400).json({ success: false, error: 'رقم الهاتف مسجل مسبقاً لشركة أو حساب آخر في النظام' });
+    }
+
+    // Enforce unique email when provided
+    if (cleanEmail) {
+      const existingEmail = db.prepare(`SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(?)`).get(cleanEmail);
+      const existingBranchEmail = db.prepare(`SELECT id FROM branch_requests WHERE status != 'rejected' AND LOWER(TRIM(branch_email)) = LOWER(?)`).get(cleanEmail);
+      if (existingEmail || existingBranchEmail) {
+        return res.status(400).json({ success: false, error: 'البريد الإلكتروني مسجل مسبقاً لشركة أو حساب آخر في النظام' });
+      }
     }
 
     const hash = bcrypt.hashSync(password, 10);
@@ -213,7 +372,7 @@ router.post('/register-manager', registrationRateLimiter, (req, res) => {
       INSERT INTO users (employee_code, full_name, email, password_hash, role, manager_id, is_active, phone, subscription_plan, trial_days, subscription_expires_at, allow_wfh, allow_leaderboard)
       VALUES (?, ?, ?, ?, 'manager', NULL, 1, ?, 'trial', 14, ?, 0, 0)
     `);
-    const newMgrResult = userStmt.run(mgrCode, full_name.trim(), email.trim(), hash, phone ? phone.trim() : null, defaultExp);
+    const newMgrResult = userStmt.run(mgrCode, full_name.trim(), cleanEmail, hash, cleanPhone, defaultExp);
     const newManagerId = newMgrResult.lastInsertRowid;
 
     // Create unconfigured workplace placeholder for this new manager
@@ -235,13 +394,14 @@ router.post('/register-manager', registrationRateLimiter, (req, res) => {
     `).run(full_name.trim(), newManagerId);
 
     const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
-    logAudit(newManagerId, full_name, 'CREATE_MANAGER_ACCOUNT', 'users', newManagerId, null, { email }, 'إنشاء حساب مدير جديد مستقل', clientIp);
+    logAudit(newManagerId, full_name, 'CREATE_MANAGER_ACCOUNT', 'users', newManagerId, null, { email: cleanEmail, phone: cleanPhone }, 'إنشاء حساب مدير جديد مستقل', clientIp);
 
     const payload = {
       id: newManagerId,
       employee_code: mgrCode,
       full_name: full_name.trim(),
-      email: email.trim(),
+      email: cleanEmail,
+      phone: cleanPhone,
       role: 'manager',
       manager_id: newManagerId
     };
@@ -262,7 +422,8 @@ router.post('/register-manager', registrationRateLimiter, (req, res) => {
         id: newManagerId,
         employee_code: mgrCode,
         full_name: full_name.trim(),
-        email: email.trim(),
+        email: cleanEmail,
+        phone: cleanPhone,
         role: 'manager',
         manager_id: newManagerId,
         company_name: company_name || 'منشأتي الجديدة',
@@ -276,24 +437,70 @@ router.post('/register-manager', registrationRateLimiter, (req, res) => {
 });
 
 // POST /api/auth/login
-router.post('/login', loginRateLimiter, (req, res) => {
+router.post('/login', (req, res) => {
   try {
     const { identifier, password } = req.body;
     if (!identifier || !password) {
-      return res.status(400).json({ success: false, error: 'يرجى إدخال البريد الإلكتروني أو الرقم الوظيفي وكلمة المرور' });
+      return res.status(400).json({ success: false, error: 'يرجى إدخال البريد الإلكتروني أو رقم الهاتف أو الرقم الوظيفي وكلمة المرور' });
     }
 
-    // Find user by email or employee_code
-    const user = db.prepare(`
+    const rawIdent = normalizeDigits(String(identifier)).trim();
+    const normIdent = rawIdent.toLowerCase();
+    const clientIp = getClientIp(req);
+
+    // Find user by email, employee_code, or normalized phone number
+    let user = db.prepare(`
       SELECT u.*, d.name as department_name, s.name as schedule_name,
              s.start_time, s.end_time, s.grace_period_minutes, s.half_day_threshold, s.absence_threshold, s.working_days
       FROM users u
       LEFT JOIN departments d ON u.department_id = d.id
       LEFT JOIN schedules s ON u.schedule_id = s.id
-      WHERE (LOWER(u.email) = LOWER(?) OR UPPER(u.employee_code) = UPPER(?))
-    `).get(identifier.trim(), identifier.trim());
+      WHERE ((u.email IS NOT NULL AND LOWER(TRIM(u.email)) = LOWER(?)) OR UPPER(TRIM(u.employee_code)) = UPPER(?))
+    `).get(rawIdent, rawIdent);
 
     if (!user) {
+      const phoneMatched = findUserByPhone(rawIdent);
+      if (phoneMatched) {
+        user = db.prepare(`
+          SELECT u.*, d.name as department_name, s.name as schedule_name,
+                 s.start_time, s.end_time, s.grace_period_minutes, s.half_day_threshold, s.absence_threshold, s.working_days
+          FROM users u
+          LEFT JOIN departments d ON u.department_id = d.id
+          LEFT JOIN schedules s ON u.schedule_id = s.id
+          WHERE u.id = ?
+        `).get(phoneMatched.id);
+      }
+    }
+
+    const lockKeys = [
+      `ip:${clientIp}`,
+      `ident:${normIdent}`,
+      user ? `acct:${user.id}` : null
+    ];
+    const maxAttemptsMap = [LOGIN_IP_MAX_FAILED, LOGIN_MAX_FAILED, LOGIN_MAX_FAILED];
+
+    const activeLockSec = getActiveLoginLock(lockKeys);
+    if (activeLockSec > 0) {
+      res.setHeader('Retry-After', activeLockSec);
+      return res.status(429).json({
+        success: false,
+        locked: true,
+        retry_after_seconds: activeLockSec,
+        error: `تم إيقاف تسجيل الدخول مؤقتاً بسبب كثرة المحاولات الخاطئة. يرجى الانتظار ${formatArabicWaitTime(activeLockSec)} ثم المحاولة مرة أخرى.`
+      });
+    }
+
+    if (!user) {
+      const attemptState = recordFailedLoginAttempt(lockKeys, maxAttemptsMap);
+      if (attemptState.lockedSeconds > 0) {
+        res.setHeader('Retry-After', attemptState.lockedSeconds);
+        return res.status(429).json({
+          success: false,
+          locked: true,
+          retry_after_seconds: attemptState.lockedSeconds,
+          error: `تم إيقاف تسجيل الدخول مؤقتاً بسبب تكرار المحاولات الخاطئة. يرجى الانتظار ${formatArabicWaitTime(attemptState.lockedSeconds)} ثم المحاولة مرة أخرى.`
+        });
+      }
       return res.status(401).json({ success: false, error: 'بيانات الدخول غير صحيحة' });
     }
 
@@ -310,8 +517,24 @@ router.post('/login', loginRateLimiter, (req, res) => {
 
     const isMatch = bcrypt.compareSync(password, user.password_hash);
     if (!isMatch) {
-      return res.status(401).json({ success: false, error: 'بيانات الدخول غير صحيحة' });
+      const attemptState = recordFailedLoginAttempt(lockKeys, maxAttemptsMap);
+      if (attemptState.lockedSeconds > 0) {
+        res.setHeader('Retry-After', attemptState.lockedSeconds);
+        return res.status(429).json({
+          success: false,
+          locked: true,
+          retry_after_seconds: attemptState.lockedSeconds,
+          error: `تم إيقاف تسجيل الدخول مؤقتاً بسبب تكرار إدخال كلمة مرور خاطئة. يرجى الانتظار ${formatArabicWaitTime(attemptState.lockedSeconds)} ثم المحاولة مرة أخرى.`
+        });
+      }
+      const remMsg = (attemptState.remainingAttempts !== null && attemptState.remainingAttempts <= 3)
+        ? ` (متبقي ${attemptState.remainingAttempts} ${attemptState.remainingAttempts === 1 ? 'محاولة واحدة' : 'محاولات'} قبل الإيقاف المؤقت)`
+        : '';
+      return res.status(401).json({ success: false, error: `بيانات الدخول غير صحيحة${remMsg}` });
     }
+
+    // Successful password verification -> reset failed attempt counters
+    clearLoginAttempts([`ident:${normIdent}`, `acct:${user.id}`, `ip:${clientIp}`]);
 
     const effectiveManagerId = user.role === 'manager' ? (user.parent_manager_id || user.id) : (user.manager_id || 1);
     const subStatus = getSubscriptionDetails(effectiveManagerId);
@@ -368,7 +591,6 @@ router.post('/login', loginRateLimiter, (req, res) => {
     setAuthCookie(res, token);
 
     // Track login IP and device, and alert on suspicious / new device login
-    const clientIp = getClientIp(req);
     const userAgent = req.headers['user-agent'] || 'غير معروف';
     const deviceInfo = parseDeviceInfo(userAgent);
     const isNewDeviceOrIp = user.last_login_ip && (user.last_login_ip !== clientIp || user.last_login_device !== deviceInfo);
@@ -471,14 +693,34 @@ router.put('/profile', authenticateToken, (req, res) => {
     const userId = req.user.id;
     const { full_name, email, phone, job_title, password, confirm_password, company_name, profile_photo, payout_method, payout_account_number, payout_provider_name, payout_notes } = req.body;
 
-    if (!full_name || !email) {
-      return res.status(400).json({ success: false, error: 'الاسم الكامل والبريد الإلكتروني حقول إلزامية' });
+    if (!full_name || !String(full_name).trim()) {
+      return res.status(400).json({ success: false, error: 'الاسم الكامل حقل إلزامي' });
     }
 
-    // Check email uniqueness
-    const existing = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?').get(email.trim(), userId);
-    if (existing) {
-      return res.status(400).json({ success: false, error: 'البريد الإلكتروني مستخدم بالفعل لحساب آخر' });
+    const cleanEmail = normalizeEmail(email);
+    if (cleanEmail && !isValidEmailFormat(cleanEmail)) {
+      return res.status(400).json({ success: false, error: 'صيغة البريد الإلكتروني غير صحيحة' });
+    }
+
+    // Check email uniqueness if provided
+    if (cleanEmail) {
+      const existing = db.prepare('SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(?) AND id != ?').get(cleanEmail, userId);
+      if (existing) {
+        return res.status(400).json({ success: false, error: 'البريد الإلكتروني مستخدم بالفعل لحساب آخر' });
+      }
+    }
+
+    let cleanPhone = null;
+    if (phone && String(phone).trim()) {
+      const phoneCheck = isValidPhone(phone);
+      if (!phoneCheck.valid) {
+        return res.status(400).json({ success: false, error: phoneCheck.error });
+      }
+      cleanPhone = phoneCheck.canonical;
+      const phoneOwner = findUserByPhone(cleanPhone);
+      if (phoneOwner && phoneOwner.id !== userId) {
+        return res.status(400).json({ success: false, error: 'رقم الهاتف مستخدم بالفعل لحساب آخر' });
+      }
     }
 
     // Password change check
@@ -528,8 +770,8 @@ router.put('/profile', authenticateToken, (req, res) => {
     `;
     const params = [
       full_name.trim(),
-      email.trim(),
-      phone ? phone.trim() : null,
+      cleanEmail,
+      cleanPhone,
       job_title ? job_title.trim() : null,
       payout_method !== undefined ? payout_method : null,
       payout_account_number !== undefined ? (payout_account_number ? String(payout_account_number).trim() : '') : null,

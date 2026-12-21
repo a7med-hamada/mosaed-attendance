@@ -116,7 +116,11 @@ const API = {
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || 'حدث خطأ في الاتصال بالخادم');
+        const apiErr = new Error(data.error || 'حدث خطأ في الاتصال بالخادم');
+        apiErr.status = response.status;
+        apiErr.locked = !!data.locked;
+        apiErr.retryAfterSeconds = Number(data.retry_after_seconds || 0);
+        throw apiErr;
       }
 
       return data;

@@ -1569,11 +1569,11 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
 
       const filtered = allCompanies.filter(c => {
         const matchesQuery = !q ||
-          c.company_name.toLowerCase().includes(q) ||
-          c.full_name.toLowerCase().includes(q) ||
+          (c.company_name || '').toLowerCase().includes(q) ||
+          (c.full_name || '').toLowerCase().includes(q) ||
           (c.phone && c.phone.includes(q)) ||
-          c.email.toLowerCase().includes(q) ||
-          c.employee_code.toLowerCase().includes(q);
+          (c.email || '').toLowerCase().includes(q) ||
+          (c.employee_code || '').toLowerCase().includes(q);
 
         const matchesStatus = status === 'all' ||
           (status === 'active' && c.is_active) ||
@@ -1954,7 +1954,7 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       document.getElementById('cd-workplace-sub').textContent = `${c.workplace_name} • ${c.employee_code}`;
       document.getElementById('cd-manager-name').textContent = c.full_name;
       document.getElementById('cd-phone').textContent = c.phone || 'غير مسجل';
-      document.getElementById('cd-email').textContent = c.email;
+      document.getElementById('cd-email').textContent = c.email || 'غير مسجل';
 
       // Direct WhatsApp link
       const waBtn = document.getElementById('cd-whatsapp-btn');
@@ -2270,16 +2270,17 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
       const c = allCompanies.find(x => x.id === companyId);
       if (!c) return;
 
+      const loginIdent = c.email || c.phone || c.employee_code || 'غير مسجل';
       document.getElementById('cp-company-id').value = c.id;
       document.getElementById('cp-company-name').textContent = c.company_name;
-      document.getElementById('cp-company-email').textContent = c.email;
+      document.getElementById('cp-company-email').textContent = loginIdent;
 
       const pass = generateRandomPassword('cp-password-input');
 
       const copyCard = document.getElementById('cp-copy-card');
       const credPreview = document.getElementById('cp-credentials-preview');
-      lastGeneratedCredentials = `بيانات الدخول لمنظومة وقتي WAQTY:\nالشركة: ${c.company_name}\nالبريد الإلكتروني: ${c.email}\nكلمة المرور الجديدة: ${pass}`;
-      credPreview.textContent = `${c.email} | ${pass}`;
+      lastGeneratedCredentials = `بيانات الدخول لمنظومة وقتي WAQTY:\nالشركة: ${c.company_name}\nبيان الدخول: ${loginIdent}\nكلمة المرور الجديدة: ${pass}`;
+      credPreview.textContent = `${loginIdent} | ${pass}`;
       copyCard.classList.remove('hidden');
 
       document.getElementById('change-password-modal').classList.remove('hidden');
@@ -2322,8 +2323,8 @@ async function showAppPrompt(titleOrOpts, messageText = '', defaultValue = '') {
 
         if (res.success) {
           const c = allCompanies.find(x => x.id == id);
-          const email = res.email || (c ? c.email : '');
-          lastGeneratedCredentials = `بيانات الدخول لمنظومة وقتي WAQTY:\nالشركة: ${c ? c.company_name : ''}\nالبريد الإلكتروني: ${email}\nكلمة المرور الجديدة: ${password}`;
+          const email = res.email || (c ? (c.email || c.phone || c.employee_code || '') : '');
+          lastGeneratedCredentials = `بيانات الدخول لمنظومة وقتي WAQTY:\nالشركة: ${c ? c.company_name : ''}\nبيان الدخول: ${email}\nكلمة المرور الجديدة: ${password}`;
           document.getElementById('cp-credentials-preview').textContent = `${email} | ${password}`;
           document.getElementById('cp-copy-card').classList.remove('hidden');
 

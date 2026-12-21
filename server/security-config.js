@@ -126,6 +126,75 @@ function extractToken(req) {
   return null;
 }
 
+function normalizeDigits(value) {
+  if (value === null || value === undefined) return '';
+  const arabicNums = '٠١٢٣٤٥٦٧٨٩';
+  const persianNums = '۰۱۲۳۴۵۶۷۸۹';
+  return String(value).replace(/[٠-٩۰-۹]/g, (ch) => {
+    const aIdx = arabicNums.indexOf(ch);
+    if (aIdx !== -1) return String(aIdx);
+    const pIdx = persianNums.indexOf(ch);
+    if (pIdx !== -1) return String(pIdx);
+    return ch;
+  });
+}
+
+function getPhoneVariants(rawPhone) {
+  const variants = new Set();
+  const normalized = normalizeDigits(rawPhone).trim();
+  if (!normalized) return variants;
+  const digits = normalized.replace(/\D/g, '');
+  if (!digits) return variants;
+
+  variants.add(digits);
+  if (digits.startsWith('00') && digits.length > 4) {
+    const noZeroZero = digits.slice(2);
+    variants.add(noZeroZero);
+    if (noZeroZero.startsWith('20') && noZeroZero.length === 12) {
+      variants.add('0' + noZeroZero.slice(2));
+    }
+  }
+  if (digits.startsWith('20') && digits.length === 12) {
+    variants.add('0' + digits.slice(2));
+  }
+  if (digits.startsWith('01') && digits.length === 11) {
+    variants.add('20' + digits.slice(1));
+  }
+  return variants;
+}
+
+function normalizePhone(rawPhone) {
+  const converted = normalizeDigits(rawPhone).trim();
+  const digits = converted.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0020') && digits.length === 14) {
+    return '0' + digits.slice(4);
+  }
+  if (digits.startsWith('20') && digits.length === 12) {
+    return '0' + digits.slice(2);
+  }
+  return digits;
+}
+
+function isValidPhone(rawPhone) {
+  const canonical = normalizePhone(rawPhone);
+  if (!canonical || canonical.length < 8 || canonical.length > 15) {
+    return { valid: false, canonical: '', error: 'يرجى إدخال رقم هاتف صحيح (من 8 إلى 15 رقماً)' };
+  }
+  return { valid: true, canonical };
+}
+
+function normalizeEmail(rawEmail) {
+  if (rawEmail === null || rawEmail === undefined) return null;
+  const trimmed = String(rawEmail).trim().toLowerCase();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function isValidEmailFormat(email) {
+  if (!email) return true;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
 module.exports = {
   JWT_SECRET,
   getSuperAdminConfig,
@@ -134,5 +203,11 @@ module.exports = {
   validatePasswordStrength,
   setAuthCookie,
   clearAuthCookie,
-  extractToken
+  extractToken,
+  normalizeDigits,
+  getPhoneVariants,
+  normalizePhone,
+  isValidPhone,
+  normalizeEmail,
+  isValidEmailFormat
 };

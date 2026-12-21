@@ -565,7 +565,7 @@ router.put('/:id', authenticateToken, requireManager, (req, res) => {
       }
     }
 
-    if (email && email.trim().toLowerCase() !== oldEmp.email.toLowerCase()) {
+    if (email && email.trim().toLowerCase() !== (oldEmp.email || '').toLowerCase()) {
       const existing = db.prepare(`SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?`).get(email.trim(), targetId);
       if (existing) {
         return res.status(400).json({ success: false, error: 'البريد الإلكتروني مسجل مسبقاً لمستخدم آخر' });

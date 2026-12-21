@@ -185,12 +185,6 @@ const ManagerUI = {
             <p id="mgr-today-label" class="text-xs text-slate-500 mt-0.5"></p>
           </div>
           <div class="flex items-center gap-2 flex-wrap">
-            <button id="mgr-undo-action-btn" onclick="ManagerUI.handleUndoLastAction()" disabled
-              class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-not-allowed opacity-60"
-              title="لا توجد تعديلات سابقة للاستعادة">
-              <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
-              <span>تراجع عن آخر تعديل (0)</span>
-            </button>
             <button onclick="ManagerUI.openMorningBriefingModal()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-500/20 flex items-center gap-1.5 whitespace-nowrap transition-all">
               <i data-lucide="message-circle" class="w-4 h-4"></i> تقرير الصباح للواتساب
             </button>
@@ -232,60 +226,11 @@ const ManagerUI = {
     if (window.lucide) lucide.createIcons();
     await this.loadLiveFeed();
     await this.loadPendingAdvancesBanner(true);
-    this.refreshUndoButton();
 
     managerLiveTimer = setInterval(() => {
       this.loadLiveFeed(true);
       this.loadPendingAdvancesBanner(true);
     }, 8000);
-  },
-
-  async refreshUndoButton() {
-    const btn = document.getElementById('mgr-undo-action-btn');
-    if (!btn) return;
-    try {
-      const res = await API.getUndoStatus();
-      const count = res.undoCount || 0;
-      const latest = res.latestUndo || null;
-      if (count > 0) {
-        btn.disabled = false;
-        btn.className = 'px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer shadow-xs';
-        btn.title = latest ? `استعادة الحالة قبل: ${latest.summary || 'آخر تعديل'}` : 'استعادة آخر تعديل أو حذف';
-        btn.innerHTML = `<i data-lucide="rotate-ccw" class="w-4 h-4"></i><span>تراجع عن آخر تعديل (${count})</span>`;
-      } else {
-        btn.disabled = true;
-        btn.className = 'px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-not-allowed opacity-60';
-        btn.title = 'لا توجد تعديلات أو محذوفات سابقة للاستعادة (الزر مقفول)';
-        btn.innerHTML = `<i data-lucide="lock" class="w-4 h-4"></i><span>لا يوجد تراجع</span>`;
-      }
-      if (window.lucide) lucide.createIcons();
-    } catch (_) {}
-  },
-
-  async handleUndoLastAction() {
-    const btn = document.getElementById('mgr-undo-action-btn');
-    if (!btn || btn.disabled) return;
-
-    const confirmed = await showAppConfirm({
-      title: 'استعادة آخر خطوة قبل التعديل/الحذف؟',
-      text: `${btn.title || 'سيتم استرجاع بيانات المنشأة كما كانت قبل آخر تعديل أو حذف.'}\n\nيمكنك الضغط مرة أخرى للتراجع للخطوة التي تسبقها حتى يفرغ السجل.`,
-      icon: 'warning',
-      confirmText: 'نعم، استرجع الآن',
-      cancelText: 'إلغاء'
-    });
-    if (!confirmed) return;
-
-    try {
-      btn.disabled = true;
-      const res = await API.undoLastAction();
-      showToast(res.message || 'تم استرجاع البيانات للخطوة السابقة بنجاح', 'success');
-      await this.loadLiveFeed();
-      await this.loadPendingAdvancesBanner();
-      await this.refreshUndoButton();
-    } catch (err) {
-      showToast(err.message || 'تعذر التراجع عن آخر تعديل', 'error');
-      await this.refreshUndoButton();
-    }
   },
 
   async loadPendingAdvancesBanner(silent = true) {

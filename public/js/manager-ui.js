@@ -3629,7 +3629,10 @@ const ManagerUI = {
                         ${r.check_out_time ? `
                           <span class="block">${formatTime12(r.check_out_time)}</span>
                           ${(r.verification_status === 'system_auto_checkout' || (r.notes && r.notes.includes('تلقائي'))) ? '<span class="text-[9px] font-bold text-amber-500 block mt-0.5">انصراف تلقائي</span>' : ''}
-                        ` : '<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold border border-emerald-500/30 shadow-xs shadow-emerald-500/10"><span class="relative flex h-1.5 w-1.5"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span><span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span></span><span>على رأس العمل</span></span>'}
+                        ` : (r.status === 'Work From Home' ? `
+                          ${r.scheduled_end ? `<span class="block">${formatTime12(r.scheduled_end)}</span>` : ''}
+                          <span class="text-[10px] font-bold text-amber-500 block mt-0.5">انصراف تلقائي</span>
+                        ` : (r.check_in_time && r.status !== 'Absent' && r.status !== 'On Leave' ? '<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold border border-emerald-500/30 shadow-xs shadow-emerald-500/10"><span class="relative flex h-1.5 w-1.5"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span><span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span></span><span>على رأس العمل</span></span>' : '<span class="text-slate-400 font-normal">—</span>'))}
                       </td>
                       <td class="py-3 px-3 text-center whitespace-nowrap">
                         ${getStatusBadge(r.status)}
@@ -3727,11 +3730,11 @@ const ManagerUI = {
                 <div class="flex items-center justify-between mb-1 gap-2">
                   <label class="text-xs font-bold text-slate-700 dark:text-slate-300">وقت الانصراف الفعلي</label>
                   <label class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 cursor-pointer whitespace-nowrap">
-                    <input type="checkbox" id="edit-rec-on-duty" onchange="ManagerUI.toggleEditOnDuty(this.checked)" ${!record.check_out_time ? 'checked' : ''} class="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-500" />
+                    <input type="checkbox" id="edit-rec-on-duty" onchange="ManagerUI.toggleEditOnDuty(this.checked)" ${(record.check_in_time && !record.check_out_time && record.status !== 'Work From Home' && record.status !== 'Absent' && record.status !== 'On Leave') ? 'checked' : ''} class="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-500" />
                     <span>على رأس العمل الآن</span>
                   </label>
                 </div>
-                <input type="time" step="60" id="edit-rec-checkout" value="${record.check_out_time ? String(record.check_out_time).slice(0, 5) : ''}" ${!record.check_out_time ? 'disabled' : ''} onchange="ManagerUI.handleEditCheckoutChange('${record.date}')" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white disabled:opacity-50" />
+                <input type="time" step="60" id="edit-rec-checkout" value="${record.check_out_time ? String(record.check_out_time).slice(0, 5) : ''}" ${(record.check_in_time && !record.check_out_time && record.status !== 'Work From Home' && record.status !== 'Absent' && record.status !== 'On Leave') ? 'disabled' : ''} onchange="ManagerUI.handleEditCheckoutChange('${record.date}')" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white disabled:opacity-50" />
                 <div id="edit-rec-checkout-hint" class="hidden mt-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                   <i data-lucide="info" class="w-3.5 h-3.5 flex-shrink-0"></i>
                   <span>موعد الانصراف لم يحن بعد، سيتم إدراج الموظف "على رأس العمل الآن" تلقائياً حتى حلول الموعد.</span>
@@ -5042,7 +5045,7 @@ const ManagerUI = {
                     <i data-lucide="log-out" class="w-4 h-4"></i> تسجيل الانصراف
                   </span>
                   <span class="font-mono font-bold text-slate-900 dark:text-white text-xs">
-                    ${record.check_out_time ? formatTime12(record.check_out_time) : 'قيد العمل'}
+                    ${record.check_out_time ? formatTime12(record.check_out_time) : (record.status === 'Work From Home' ? 'انصراف تلقائي' : (record.check_in_time ? 'قيد العمل' : '—'))}
                     ${isAutoCheckout ? '<span class="inline-block text-[10px] text-amber-500 font-bold mr-1">(انصراف تلقائي)</span>' : ''}
                   </span>
                 </div>
